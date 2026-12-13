@@ -50,17 +50,53 @@ def _seed_db(path):
     s.close()
 
 
-def test_runtime_files_match_deploy_sh():
-    sys.path.insert(0, str(ROOT))
-    import hermind_cli
-    text = (ROOT / "tools" / "deploy.sh").read_text()
-    listed = set(re.search(r"for f in (.*?); do", text).group(1).split())
-    in_sh = {f for f in listed if f != "store*.py"}
-    assert 'cp "$SRC"/../README.md "$D/"' in text                  # README.md sits at the top of the checkout
-    assert in_sh | {"README.md"} == set(hermind_cli.RUNTIME_FILES)
-    assert "store.py" in hermind_cli.runtime_files() and "store_schema.py" in hermind_cli.runtime_files()
-    assert all(hermind_cli.runtime_source(f).exists() for f in hermind_cli.runtime_files())
-    assert hermind_cli.runtime_source("README.md") == REPO / "README.md"
+def _deploy(home, profile):
+    if os.name == "nt":  # exercise the Python entry point on platforms without the deploy shell
+        return run("install-hermes", "--profile", profile, home=home)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMIND_", "HERMES_"))}
+    env.update(HOME=str(home), USERPROFILE=str(home))
+    return subprocess.run(["bash", str(ROOT / "tools" / "deploy.sh"), profile], env=env,
+                          capture_output=True, text=True, timeout=180)
+
+
+def test_deploy_installs_exact_runtime_files(home):
+    profile_home = home / ".hermes" / "profiles" / "fixture"
+    profile_home.mkdir(parents=True)
+    result = _deploy(home, "fixture")
+    assert result.returncode == 0, result.stdout + result.stderr
+    plugin = profile_home / "plugins" / "hermind"
+    runtime = """__init__.py llm.py pii.py project.py dbdriver.py vec.py textnorm.py screen.py embed_server.py
+                 import_hindsight.py db_backup.py vec_setup.py import_core.py import_readers.py md_notes.py text_blocks.py
+                 export_notes.py md_export.py reader_hermind_json.py reader_claude_code.py reader_exports.py
+                 synonyms.yaml plugin.yaml""".split()
+    sources = {Path(name): ROOT / name for name in runtime}
+    sources.update({Path(p.name): p for p in ROOT.glob("store*.py")})
+    assert {Path("store.py"), Path("store_schema.py")} <= sources.keys()
+    sources[Path("README.md")] = REPO / "README.md"
+    sources.update({p.relative_to(ROOT): p for p in (ROOT / "tools").iterdir() if p.suffix in (".py", ".sh")})
+    assert {p.relative_to(plugin) for p in plugin.rglob("*") if p.is_file()} == sources.keys()
+    assert all((plugin / name).read_bytes() == src.read_bytes() for name, src in sources.items())
+    assert not (home / ".hermes" / "plugins").exists()
+
+
+def test_deploy_refuses_future_database_before_overwrite(home):
+    import sqlite3
+    from contextlib import closing
+
+    profile_home = home / ".hermes" / "profiles" / "fixture"
+    plugin = profile_home / "plugins" / "hermind"
+    plugin.mkdir(parents=True)
+    marker = plugin / "store.py"
+    marker.write_bytes(b"# existing store\n")
+    db = profile_home / "hermind.db"
+    _seed_db(db)
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("PRAGMA user_version=7")
+    before = db.read_bytes()
+    result = _deploy(home, "fixture")
+    assert result.returncode != 0 and "schema 7" in result.stdout + result.stderr
+    assert list(plugin.iterdir()) == [marker] and marker.read_bytes() == b"# existing store\n"
+    assert db.read_bytes() == before and not (profile_home / "backups").exists()
 
 
 def test_version_flag(home):
@@ -113,6 +149,11 @@ def test_install_real_then_rollback(home):
     _seed_db(h / "decision_memory.db")
     old = h / "plugins" / "hermind"
     old.mkdir(parents=True)
+    from hermind import hermind_cli
+
+    for name in hermind_cli.runtime_files():
+        if name != "pii.py":
+            shutil.copy2(hermind_cli.runtime_source(name), old / name)
     (old / "plugin.yaml").write_text("name: hermind\nversion: 1.2.0\n")
     (old / "marker.txt").write_text("old plugin")
     d = json.loads(run("install-hermes", "--json", home=home, check=0).stdout)

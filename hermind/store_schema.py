@@ -20,6 +20,84 @@ except ImportError:  # loaded as a top-level module (tools/)
     )
 
 
+_NOTE_ADDITIONS = (
+    ("status", "TEXT NOT NULL DEFAULT 'active'"), ("canonical_id", "INTEGER"),
+    ("proof_count", "INTEGER NOT NULL DEFAULT 1"), ("event_at", "REAL"),
+    ("consolidated_at", "REAL"), ("locked", "INTEGER NOT NULL DEFAULT 0"),
+    ("trust", f"REAL NOT NULL DEFAULT {TRUST_DEFAULT}"), ("valid_to", "REAL"),
+    ("candidate", "INTEGER NOT NULL DEFAULT 0"), ("scope", "TEXT NOT NULL DEFAULT 'default'"),
+    ("tags", "TEXT NOT NULL DEFAULT ''"), ("access_count", "INTEGER NOT NULL DEFAULT 0"),
+    ("last_access", "REAL"), ("gen_keywords", "TEXT NOT NULL DEFAULT ''"),
+    ("gen_at", "REAL"), ("gen_model", "TEXT NOT NULL DEFAULT ''"),
+    ("learned_terms", "TEXT NOT NULL DEFAULT ''"),
+    ("review", "TEXT NOT NULL DEFAULT 'active'"), ("valid_from", "REAL"),
+    ("shown_count", "REAL NOT NULL DEFAULT 0"), ("opened_count", "REAL NOT NULL DEFAULT 0"),
+    ("fb_at", "REAL"), ("project", "TEXT"),
+)
+
+
+# Base columns and primary keys used by the store. Older schemas may lack additive columns and entire tables.
+_STORE_TABLES = {
+    "notes": ("id content kind keywords created_at expires_at source_session pinned content_hash "
+              "doc_len_content doc_len_keywords", "id"),
+    "postings": ("term note_id field tf", "term note_id field"),
+    "entities": ("id key name aliases df", "id"),
+    "note_entities": ("note_id entity_id", "note_id entity_id"),
+    "entity_links": ("a b weight", "a b"),
+    "note_links": ("src dst rel created_at", "src dst rel"),
+    "learn_pending": ("note_id term source query_digest created_at", "note_id term source"),
+    "meta": ("key value", "key"),
+    "vectors": ("note_id model vec", "note_id"),
+    "tombstones": ("digest note_id created_at", "digest"),
+}
+
+
+def validate_database(conn) -> int:
+    """Read the version, catalog and integrity from one snapshot before any store writes."""
+    conn.execute("BEGIN")
+    try:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if not 0 <= version <= SCHEMA_VERSION:
+            raise RuntimeError(f"unsupported Hermind database schema {version} (supported: 0 through {SCHEMA_VERSION})")
+        objects = dict(conn.execute("SELECT name, type FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'"))
+        if not objects and version == 0:
+            return version  # empty database, including a freshly opened file or :memory:
+        for name, (base_columns, primary_key) in _STORE_TABLES.items():
+            if name != "notes" and name not in objects and version < SCHEMA_VERSION:
+                continue
+            if objects.get(name) != "table":
+                raise RuntimeError(f"incompatible Hermind database schema {version}: missing {name} table")
+            columns = {r[1]: r for r in conn.execute(f"PRAGMA table_info({name})")}
+            required = set(base_columns.split())
+            known = required | {col for col, _ in _NOTE_ADDITIONS} if name == "notes" else required
+            if version == SCHEMA_VERSION:
+                required = known
+            key = [r[1] for r in sorted(columns.values(), key=lambda r: r[5]) if r[5]]
+            if not required <= columns.keys() or key != primary_key.split():
+                raise RuntimeError(f"incompatible Hermind database schema {version}: invalid {name} table")
+            if name in ("notes", "entities") and columns["id"][2].upper() != "INTEGER":
+                raise RuntimeError(f"incompatible Hermind database schema {version}: invalid {name}.id")
+            for col in columns.keys() - known:
+                _, _, _, not_null, default, _ = columns[col]
+                if not_null and (default is None or default.upper() == "NULL"):
+                    raise RuntimeError(f"incompatible Hermind database schema {version}: extra mandatory column in {name}")
+            for _, index, unique, origin, partial in conn.execute(f"PRAGMA index_list({name})"):
+                if not unique or origin == "pk":
+                    continue
+                if name == "entities" and not partial:
+                    # entities.key is the store's sole unique constraint besides primary keys.
+                    indexed = conn.execute("SELECT name, coll FROM pragma_index_xinfo(?) WHERE key", (index,))
+                    if [tuple(row) for row in indexed] == [("key", "BINARY")]:
+                        continue
+                raise RuntimeError(f"incompatible Hermind database schema {version}: extra unique constraint on {name}")
+        verdict = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+        if verdict != "ok":
+            raise RuntimeError(f"Hermind database integrity check failed: {verdict}")
+        return version
+    finally:
+        conn.rollback()
+
+
 class SchemaMixin:
     # -- schema / migration ------------------------------------------------------------------------------------
 
@@ -75,18 +153,7 @@ class SchemaMixin:
             CREATE INDEX IF NOT EXISTS postings_note ON postings(note_id);
             """)
             cols = {r[1] for r in self.conn.execute("PRAGMA table_info(notes)")}
-            for col, ddl in (("status", "TEXT NOT NULL DEFAULT 'active'"), ("canonical_id", "INTEGER"),
-                             ("proof_count", "INTEGER NOT NULL DEFAULT 1"), ("event_at", "REAL"),
-                             ("consolidated_at", "REAL"), ("locked", "INTEGER NOT NULL DEFAULT 0"),
-                             ("trust", f"REAL NOT NULL DEFAULT {TRUST_DEFAULT}"), ("valid_to", "REAL"),
-                             ("candidate", "INTEGER NOT NULL DEFAULT 0"), ("scope", "TEXT NOT NULL DEFAULT 'default'"),
-                             ("tags", "TEXT NOT NULL DEFAULT ''"), ("access_count", "INTEGER NOT NULL DEFAULT 0"),
-                             ("last_access", "REAL"), ("gen_keywords", "TEXT NOT NULL DEFAULT ''"),
-                             ("gen_at", "REAL"), ("gen_model", "TEXT NOT NULL DEFAULT ''"),
-                             ("learned_terms", "TEXT NOT NULL DEFAULT ''"),
-                             ("review", "TEXT NOT NULL DEFAULT 'active'"), ("valid_from", "REAL"),
-                             ("shown_count", "REAL NOT NULL DEFAULT 0"), ("opened_count", "REAL NOT NULL DEFAULT 0"),
-                             ("fb_at", "REAL"), ("project", "TEXT")):
+            for col, ddl in _NOTE_ADDITIONS:
                 if col not in cols:
                     try:
                         self.conn.execute(f"ALTER TABLE notes ADD COLUMN {col} {ddl}")

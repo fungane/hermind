@@ -249,8 +249,24 @@ class ConsolidateMixin:
             # bi-temporal validity: the older fact stops being true when the newer one took effect
             k = self.conn.execute("SELECT event_at, created_at FROM notes WHERE id=?", (keep,)).fetchone()
             when = (k["event_at"] or k["created_at"]) if k else now
-            self.conn.execute("UPDATE notes SET valid_to=COALESCE(valid_to, ?) WHERE id=?", (when, drop))
+            changed = self.conn.execute("UPDATE notes SET valid_to=? WHERE id=? AND valid_to IS NULL", (when, drop))
+            self.conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?,?)",
+                              (f"supersession_end:{drop}", str(when) if changed.rowcount else ""))
             self.conn.execute("UPDATE notes SET valid_from=COALESCE(valid_from, ?) WHERE id=?", (when, keep))
+
+    def _clear_supersession_end(self, note_id: int, *, legacy_end=None) -> None:
+        key = f"supersession_end:{note_id}"
+        recorded = self.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        if recorded is None:
+            # Explicit RESTORE keeps its existing behavior for older folds, whose provenance is unknown.
+            if legacy_end is not None:
+                self.conn.execute("UPDATE notes SET valid_to=NULL WHERE id=? AND ABS(valid_to - ?) < 1",
+                                  (note_id, legacy_end))
+            return
+        if recorded[0]:
+            self.conn.execute("UPDATE notes SET valid_to=NULL WHERE id=? AND valid_to=?",
+                              (note_id, float(recorded[0])))
+        self.conn.execute("DELETE FROM meta WHERE key=?", (key,))
 
     def fold_notes(self, drop: int, keep: int, rel: str, now: float | None = None) -> bool:
         """Hide *drop* behind *keep* on request (the sleep-time review): rel is 'merged' or 'superseded', with the same
@@ -282,12 +298,9 @@ class ConsolidateMixin:
                 self.conn.execute("UPDATE notes SET proof_count=MAX(1, proof_count-?) WHERE id=?",
                                   (r["proof_count"], r["canonical_id"]))
             if r["status"] == "superseded" and r["canonical_id"]:
-                # undo the validity end that _fold set (only if it is still that value; a user-set valid_to stays)
                 k = self.conn.execute("SELECT event_at, created_at FROM notes WHERE id=?",
                                       (r["canonical_id"],)).fetchone()
-                if k:
-                    self.conn.execute("UPDATE notes SET valid_to=NULL WHERE id=? AND ABS(valid_to - ?) < 1",
-                                      (note_id, k["event_at"] or k["created_at"]))
+                self._clear_supersession_end(note_id, legacy_end=(k["event_at"] or k["created_at"]) if k else None)
             self.conn.execute("UPDATE notes SET status='active', canonical_id=NULL, locked=1 WHERE id=?", (note_id,))
             self.conn.execute("DELETE FROM note_links WHERE src=? AND rel IN ('merged_into','superseded_by')",
                               (note_id,))

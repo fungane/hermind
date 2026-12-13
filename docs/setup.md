@@ -11,29 +11,49 @@ tools).
 
 ## Install
 
-Hermind is standard-library Python 3.10 or newer, with no runtime dependencies. The test suite is run on Python 3.10,
-3.12 and 3.14. There are two routes, and each has its own database file unless you point them at the same one.
+The base CLI and MCP runtime works offline on Python 3.10 or newer with the standard library. Optional vectors and encryption
+need extra packages. Optional model calls use the endpoint you configure. Each route has its own database by default.
 
-| Route | For | Install | Default database |
+| Route | For | Local source | Default database |
 |---|---|---|---|
-| MCP server (`hermind-mcp`) | Claude Code, Cursor, Codex and any other MCP client | `uvx` (needs [uv](https://docs.astral.sh/uv/)), `pipx`, `pip install .`, or run from a checkout | `~/.hermind/memory.db` (or `$HERMIND_DB`) |
-| Hermes plugin | Hermes: automatic recall before every turn, automatic capture, review queue | `hermind install-hermes`, or `hermind/tools/deploy.sh` | `~/.hermes/hermind.db` (per profile) |
+| MCP server (`hermind-mcp`) | Claude Code, Cursor, Codex and any other MCP client | Run from a checkout or install an existing wheel | `~/.hermind/memory.db` (or `$HERMIND_DB`) |
+| Hermes plugin | Automatic recall, automatic capture and a review queue | Run the checked installer from a checkout | `~/.hermes/hermind.db` (per profile) |
+
+If you need a `v1.1.2` checkout, clone the tag and enter the directory.
 
 ```bash
-# MCP server: run straight from git (git URL form is pinned to the release tag), or from a checkout
-uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind-mcp --version
-uvx --from /path/to/hermind hermind-mcp --version
-pipx install git+https://github.com/fungane/hermind@v1.1.1        # or: pip install .   (from a checkout)
-python hermind/hermind_mcp.py                                      # from a checkout, no install
-
-# Hermes plugin
-git clone --branch v1.1.1 https://github.com/fungane/hermind.git ~/hermind
-cd ~/hermind && python3 hermind_cli.py install-hermes --dry-run   # preview; add --profile NAME for a profile
-python3 hermind_cli.py install-hermes                              # backs up first, verifies after, prints a rollback
-hermes config set memory.provider hermind                          # first time only; then restart the Hermes gateway and app
+git clone --branch v1.1.2 https://github.com/fungane/hermind.git
+cd hermind
 ```
 
-The git URL is pinned to a release tag; change the version to upgrade.
+Run the checkout commands from the checkout root. If you already have a local wheel, use the wheel command in your
+Python environment for the MCP server and CLI. The Hermes installer needs the full checkout. Install, dry run, and
+rollback require local PyYAML to verify a nonblank profile `config.yaml`. Use the Hermes Python environment for those operations.
+
+```bash
+# MCP from the checkout
+python3 hermind/hermind_mcp.py --version
+python3 hermind_cli.py config CLIENT --source checkout --json
+
+# MCP from an existing wheel (replace the path with your wheel)
+python3 -m pip install --no-index ./hermind-1.1.2-py3-none-any.whl
+hermind-mcp --version
+hermind config CLIENT --source pipx --json   # uses the installed command on the client's PATH
+
+# Hermes plugin from the checkout
+python3 hermind_cli.py install-hermes --dry-run --json
+python3 hermind_cli.py install-hermes --json
+hermes config set memory.provider hermind     # first time only, then restart the gateway and app
+```
+
+For a named profile, pass `--profile NAME` to both installer commands and use `hermes -p NAME config set ...`. To
+select the profile directory directly, use `--hermes-home DIR` instead. [Checked install and rollback](#hermes-plugin)
+
+To run `hermind-mcp` at `v1.1.2` without a checkout, use `uvx` from [uv](https://docs.astral.sh/uv/).
+
+```bash
+uvx --from git+https://github.com/fungane/hermind@v1.1.2 hermind-mcp --version
+```
 
 **Check it works.** `hermind selftest` starts the server on a throwaway database, writes and searches a note, confirms the
 read-only default refuses writes and checks the 2026-07-28 protocol. It does not touch your database. `hermind doctor`
@@ -51,7 +71,8 @@ hermind search "which database for orders"
 where to install, shows a dry run, makes a backup and gives you a rollback command. Nothing restarts or switches on an
 optional layer by itself ([AGENTS.md](../AGENTS.md)).
 
-**Upgrades.** A release that changes the database layout upgrades the file automatically, after copying it to
+**Upgrades.** Version 1.1.2 uses schema 6. Opening a supported older Hermind database upgrades it automatically
+when needed, after copying it to
 `<db>.bak-v<N>-<time>-<n>` (SQLite online backup, integrity-checked, owner-only, still encrypted if the database is; the
 three newest are kept). If the copy cannot be made, the upgrade stops and the database stays as it was.
 
@@ -89,15 +110,16 @@ are screened as in the plugin (credentials are refused).
 | `--config FILE.json` | `HERMIND_CONFIG` | none; plugin-style options (`llm`, `vectors`, `search_weights`...), all off unless set |
 
 Print a ready-made entry for a client with `hermind config CLIENT [--write] [--db FILE] [--db-from-profile NAME]`
-(`hermind config --list` names the clients; `--source git|checkout|pipx` picks how the server is started). Desktop apps
-(Cursor, Claude Desktop) often do not see your shell `PATH`: give the full path to `uvx` or `hermind-mcp` (`which uvx`) if a
-server fails to start.
+(`hermind config --list` names the clients). Use `--source checkout` to run from a checkout or `--source pipx` with
+an installed `hermind-mcp` command. The client snippets below and `--source git` (the `config` default) use `uvx`
+pinned to `v1.1.2`. Desktop apps often start with a different `PATH`. If a server fails to start, use the full executable
+path.
 
 ### Claude Code
 
 ```bash
-claude mcp add hermind -- uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind-mcp
-claude mcp add hermind-rw -e HERMIND_MCP_WRITE=1 -- uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind-mcp
+claude mcp add hermind -- uvx --from git+https://github.com/fungane/hermind@v1.1.2 hermind-mcp
+claude mcp add hermind-rw -e HERMIND_MCP_WRITE=1 -- uvx --from git+https://github.com/fungane/hermind@v1.1.2 hermind-mcp
 ```
 
 In `claude -p` (non-interactive) the tools must be allowed first, for example
@@ -118,7 +140,7 @@ merge it into `$DSH_HOME/cordis.patch.yml`; restart `dsh web` after editing):
         serverName: hermind
         transport: stdio
         command: uvx
-        args: ['--from', 'git+https://github.com/fungane/hermind@v1.1.1', 'hermind-mcp']
+        args: ['--from', 'git+https://github.com/fungane/hermind@v1.1.2', 'hermind-mcp']
         env:
           HERMIND_DB: /home/you/.hermind/memory.db
         toolCallTimeoutMs: 30000
@@ -137,7 +159,7 @@ Most clients use this `mcpServers` shape (add `"--write"` to `args` to allow wri
   "mcpServers": {
     "hermind": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/fungane/hermind@v1.1.1", "hermind-mcp"],
+      "args": ["--from", "git+https://github.com/fungane/hermind@v1.1.2", "hermind-mcp"],
       "env": { "HERMIND_DB": "/home/you/.hermind/memory.db" }
     }
   }
@@ -151,7 +173,7 @@ Most clients use this `mcpServers` shape (add `"--write"` to `args` to allow wri
 | **Antigravity CLI** (`agy`, Google's replacement for Gemini CLI) | `~/.gemini/config/mcp_config.json` (all projects) or `.agents/mcp_config.json` (one project), under `mcpServers`; separate from `settings.json`. Its App and IDE use the same format, but their global path was not checked |
 | **Gemini CLI** (legacy; no longer served for Google AI Pro/Ultra and free accounts since 2026-06-18; API-key and Code Assist Standard/Enterprise users can keep it) | `~/.gemini/settings.json`, under `mcpServers` |
 | **Claude Desktop** (chat app, not Claude Code) | `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows); restart the app. The app's own route for packaged servers is Settings → Extensions (`.mcpb` files); the config-file route was not re-checked on the newest build |
-| **Codex / ChatGPT desktop app** (CLI, IDE extension and the desktop app share one file) | `~/.codex/config.toml` (TOML, below) or `codex mcp add hermind -- uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind-mcp` |
+| **Codex / ChatGPT desktop app** (CLI, IDE extension and the desktop app share one file) | `~/.codex/config.toml` (TOML, below) or `codex mcp add hermind -- uvx --from git+https://github.com/fungane/hermind@v1.1.2 hermind-mcp` |
 | **Windsurf** (now Devin Desktop) | `~/.config/devin/mcp_config.json` (older versions: `~/.codeium/windsurf/mcp_config.json`) |
 | **Qwen Code** | `mcpServers` in `settings.json`, or `qwen mcp add` |
 | **Amp** | `amp.mcpServers` in `~/.config/amp/settings.json` (same `command` / `args` / `env` fields) |
@@ -174,23 +196,23 @@ These clients use a different shape:
 ```jsonc
 // VS Code / GitHub Copilot: .vscode/mcp.json (workspace) or your user profile
 { "servers": { "hermind": { "type": "stdio", "command": "uvx",
-    "args": ["--from", "git+https://github.com/fungane/hermind@v1.1.1", "hermind-mcp"] } } }
+    "args": ["--from", "git+https://github.com/fungane/hermind@v1.1.2", "hermind-mcp"] } } }
 
 // Zed: settings.json
 { "context_servers": { "hermind": { "command": "uvx",
-    "args": ["--from", "git+https://github.com/fungane/hermind@v1.1.1", "hermind-mcp"], "env": {} } } }
+    "args": ["--from", "git+https://github.com/fungane/hermind@v1.1.2", "hermind-mcp"], "env": {} } } }
 
 // OpenCode: opencode.json or opencode.jsonc (command is one array, env is called "environment");
 // `opencode mcp add` writes the same block
 { "mcp": { "hermind": { "type": "local",
-    "command": ["uvx", "--from", "git+https://github.com/fungane/hermind@v1.1.1", "hermind-mcp"],
+    "command": ["uvx", "--from", "git+https://github.com/fungane/hermind@v1.1.2", "hermind-mcp"],
     "environment": { "HERMIND_DB": "/home/you/.hermind/memory.db" } } } }
 ```
 
 ```json5
 // OpenClaw: openclaw.json
 { mcp: { servers: { hermind: { command: "uvx",
-    args: ["--from", "git+https://github.com/fungane/hermind@v1.1.1", "hermind-mcp"] } } } }
+    args: ["--from", "git+https://github.com/fungane/hermind@v1.1.2", "hermind-mcp"] } } } }
 ```
 
 ```yaml
@@ -202,14 +224,14 @@ schema: v1
 mcpServers:
   - name: hermind
     command: uvx
-    args: ["--from", "git+https://github.com/fungane/hermind@v1.1.1", "hermind-mcp"]
+    args: ["--from", "git+https://github.com/fungane/hermind@v1.1.2", "hermind-mcp"]
 ```
 
 ```toml
 # Codex / ChatGPT desktop app: ~/.codex/config.toml
 [mcp_servers.hermind]
 command = "uvx"
-args = ["--from", "git+https://github.com/fungane/hermind@v1.1.1", "hermind-mcp"]
+args = ["--from", "git+https://github.com/fungane/hermind@v1.1.2", "hermind-mcp"]
 
 [mcp_servers.hermind.env]
 HERMIND_DB = "/home/you/.hermind/memory.db"
@@ -233,7 +255,9 @@ Every process opens the same SQLite file (WAL mode, 5 s busy timeout), so point 
 with the Hermes plugin, use the plugin's database (default `~/.hermes/hermind.db`) or `--db-from-profile NAME`. The plugin
 reads and writes the `scope` it is configured with (`default` unless you set `plugins.hermind.scope`, which may contain
 `{profile}`) and also sees `shared`. Run the MCP server with the same `--scope`: a note in another scope is invisible to
-search, list, related and get-by-id.
+search, list, related and get-by-id. An edit checks every ID in the merge chain against those scopes. Forgetting is
+refused if any note removed or restored by the operation is outside those scopes. `*` sees every scope in the file.
+Use a separate database for each person. Scopes group notes within a database.
 
 ### Limits of the MCP server
 
@@ -289,10 +313,10 @@ hermind install-hook --write    # applies it (saves a backup of settings.json fi
 
 Without `--db` the hook reads the MCP server's database (`~/.hermind/memory.db`); `--db FILE` or `--db-from-profile NAME`
 (a Hermes profile's database) picks another. `--source` sets how Claude Code starts the hook: `checkout` (this clone),
-`pipx` (an installed `hermind-hook` command, from pip, pipx or `uv tool install`) or `git` (uvx from the release tag). The
-default follows how you ran `install-hook`; a one-off `uvx --from` run gets `git`, because its command vanishes when it ends.
-Restart Claude Code afterwards. Undo with `install-hook --remove --write`; only the entry that runs `hermind-hook` is
-touched.
+`pipx` (an installed `hermind-hook` command, from pip, pipx or `uv tool install`) or `git` (`uvx` pinned to `v1.1.2`).
+For offline setup, pass `--source checkout` or `--source pipx` explicitly. Restart Claude Code
+afterwards. Undo with `hermind install-hook --remove --write`. If you used `--settings FILE`, pass the same file again.
+To go back to a previous hook, restore its entry from the saved settings backup and keep any other settings changes.
 
 - Runs `hermind_hook.py` on every `UserPromptSubmit`, usually in 0.1 to 0.3 s, read-only: it writes nothing, not even usage
   counts.
@@ -309,9 +333,37 @@ answered from the recalled note. Other agents with a similar hook (Codex has a `
 
 ## Hermes plugin
 
-Needs Hermes with the memory-provider plugin API. Install as in [Install](#install); that is the whole zero-dependency
-setup (lexical search, rule-based capture, no network). Restart the Hermes gateway and the desktop app afterwards.
-`hermind install-hermes --rollback` undoes it.
+The base setup needs Hermes with the memory-provider plugin API. Install, dry run, `hermind/tools/deploy.sh`, and rollback
+use `plugins.hermind.db_path` from the selected profile's `config.yaml`, with the older `plugins.decision-memory` settings
+as a fallback. An unset path or the literal `$HERMES_HOME/hermind.db` uses `hermind.db` by default and falls back to
+`decision_memory.db` if it is the only one present. Other custom paths take precedence over this fallback.
+
+Use an absolute path or a path such as `$HERMES_HOME/data/memory.db` or `${HERMES_HOME}/data/memory.db`. The database must
+live outside the replaceable plugin directory. For a nonblank `config.yaml`, run the installer with PyYAML available, for
+example in the Hermes Python environment. If the location cannot be verified, the operation stops before replacement.
+
+The installer checks a snapshot of the selected database with candidate code. Supported older formats can be upgraded on
+that copy. An unknown, incompatible or unreadable format stops the operation before replacement. Applying an install also
+archives the checked snapshot. [Install](#install)
+
+On an upgrade, keep the printed `rollback` command and its exact plugin backup path. Preview and run the whole-plugin
+rollback from the `v1.1.2` checkout using the same profile as the install:
+
+```bash
+python3 hermind_cli.py install-hermes --profile NAME --rollback 'BACKUP_DIR' --dry-run --json
+python3 hermind_cli.py install-hermes --profile NAME --rollback 'BACKUP_DIR' --json
+```
+
+Replace `BACKUP_DIR` with the reported path. Use `--hermes-home DIR` if you installed that way, or omit the profile
+option if you used the default. Check `ok` and `restored_version`, then restart the Hermes gateway and desktop app.
+Rollback checks the current database on a copy and retains the live database. If the earlier plugin cannot open the live
+format, keep the current plugin until you have a compatible recovery plan. Restore a verified database backup separately
+only if you need its data state. For a first install with no previous Hermind plugin, restore the prior `memory.provider`
+setting instead. [Backup restoration](import-export.md#restore-a-database-backup)
+
+For MCP, restore the previous client entry or remove the Hermind entry and restart the client. If the entry uses a
+checkout or an installed command, make sure it points to the intended previous version before restarting. For an optional
+Claude Code hook, revert the hook entry separately. [Hook setup](#automatic-recall-in-claude-code)
 
 ### Coming from Hindsight
 
@@ -334,6 +386,12 @@ Check the result with `hermind search --db NEW.db ...`, then set `db_path` to it
 `memory_list` · `memory_review` (list, confirm, reject, restore LLM-extracted notes). `memory_remember` takes `valid_from`
 and `valid_to`. The system-prompt block tells the model to store 5 to 10 alternative phrasings with each note, to pass one or
 two rewrites when a question is casual, and to open results with `memory_get`.
+
+For an edit, open the current note first. Pass the complete replacement in `memory_update.content`, including any
+unchanged details. Omit `keywords` to keep the current keywords. Check `updated` and any `review` status, then use the
+returned `id` for later calls. An edit through a visible merged ID can return a different, canonical ID. `memory_get`
+shows linked history. `memory_search(as_of=...)` and `memory_related(mode="timeline", as_of=...)` can read the version
+valid on a given date.
 
 ### Settings
 

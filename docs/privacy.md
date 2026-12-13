@@ -5,6 +5,7 @@ Where your data goes, what protects it, what you control, and how to encrypt the
 - [Where your data goes](#where-your-data-goes)
 - [What you control](#what-you-control)
 - [What stays as you wrote it](#what-stays-as-you-wrote-it)
+- [Forgetting a note](#forgetting-a-note)
 - [Other platforms](#other-platforms)
 - [Sharing output safely](#sharing-output-safely)
 - [Encryption](#encryption)
@@ -18,7 +19,7 @@ Hermind is a local program. Nobody, including the author, receives your notes.
 | Notes, entities, trust and open counts | One SQLite file (`hermind.db` or `memory.db`). The file and its WAL/SHM files are mode 600; a folder Hermind creates for it is 700 (a folder you made is left alone). Plain by default, or [encrypted](#encryption) | Never by Hermind itself. Backups and file syncs you set up copy it |
 | Search queries and results | In process memory | You connect an MCP client or Hermes: the notes it asks for go into that agent's prompt, so the agent's model provider sees them |
 | Notes sent to an LLM | Nowhere stored | Only if you turn on `llm.enabled` (default **off**): rerank sends the question and about 20 candidate notes, `capture_extract` sends the conversation turn, the nightly `hermind/tools/sleep_consolidate.py` sends recent notes, all to the endpoint **you** configured. Credential-like notes are skipped and personal data is replaced by tags first (see below) |
-| Headers of those LLM calls | Not stored | Each request names the release: `User-Agent: Hermind/<version>`. When the configured host contains `opencode.ai`, it also sends `x-opencode-session`: one random id per client, new on every start, so a relay can keep the calls of one process together. Neither header carries note text, a file path, the machine name or an account |
+| Headers of those LLM calls | Not stored | Each request names the release: `User-Agent: Hermind/<version>`. For HTTPS requests to the exact hostname `opencode.ai`, it also sends `x-opencode-session`: one random id per client, new on every start, so a relay can keep the calls of one process together. Neither header carries note text, a file path, the machine name or an account |
 | Vector index | The same database file | Never. The embedding model runs locally; `hermind setup-vectors` downloads the worker's packages from PyPI and the model you choose (52 to 568 MB, checked against a pinned checksum) from Hugging Face once, with Hugging Face's telemetry off. onnxruntime sends usage telemetry to Microsoft by default; Hermind starts the worker with `ORT_DISABLE_TELEMETRY=1`, so it sends nothing |
 | Telemetry, update checks, analytics | None | The package opens no network connection except `llm.py` when enabled and the one-time `hermind setup-vectors` download |
 
@@ -30,8 +31,9 @@ What you should do:
 - Turn on [encryption](#encryption) if the file could leave the machine (backups, sync, shared host), and keep the key file
   apart from the database.
 
-`memory_forget` deletes a note for good; `hermind export` hands over everything
-([Import, export and backup](import-export.md#export)). To report a vulnerability, see [SECURITY.md](../.github/SECURITY.md).
+An export can include historical and review-held notes. Treat it as sensitive data. [Import, export and backup](import-export.md#export)
+
+Report vulnerabilities privately using the project policy. [SECURITY.md](../.github/SECURITY.md)
 
 ## What you control
 
@@ -58,6 +60,19 @@ Redaction happens only **before text is sent to an LLM**. A note saved locally k
 typed it; only credentials are refused and `<private>` text is removed. The database is as sensitive as the notes you put in
 it: back it up like a password manager, and encrypt it if the file can leave the machine.
 
+## Forgetting a note
+
+An edit replaces the current text and keeps the previous text in linked history. If text needs to be removed from
+Hermind, use `memory_forget`. It removes the note, linked edits and merged copies, and generated entity summaries with
+tracked citations to those rows. Separate facts that had been superseded can become active again. A forget digest in the
+database blocks the same normalized text from being added again, even after review restore. An MCP call is refused
+if any affected note falls outside its visible scopes.
+
+Forgetting operates on the live Hermind database. Handle copies in client transcripts, prompts already sent to model
+providers, earlier exports and backups under their own retention rules. Restoring an older backup can bring forgotten
+text back and lose newer forget digests. SQLite row deletion gives no guarantee of secure erasure from storage media.
+[Backup restoration](import-export.md#restore-a-database-backup)
+
 ## Other platforms
 
 "Owner-only" means file mode 600 and folder 700 on Linux and macOS. **Windows ignores these modes**, so there the file is
@@ -77,7 +92,6 @@ SQLCipher (AES-256). Without one nothing changes and nothing extra is installed.
 
 ```bash
 pip install ".[encrypted]"     # in a checkout: the sqlcipher3 driver (wheels for Linux x86_64 / aarch64, macOS, Windows)
-# for uvx, start the server with --from "hermind[encrypted] @ git+https://github.com/fungane/hermind@v1.1.1"
 python3 hermind/tools/encrypt_db.py --generate-key-file ~/.hermind/db.key   # random key, mode 600, never overwrites
 export HERMIND_DB_KEY_FILE=~/.hermind/db.key
 # stop Hermes, hermind-mcp and the vector worker, then:
@@ -85,6 +99,11 @@ python3 hermind/tools/encrypt_db.py ~/.hermes/hermind.db            # writes a v
 python3 hermind/tools/encrypt_db.py ~/.hermes/hermind.db --replace  # swaps it in; the plaintext original is kept as
                                                            # .plaintext-backup: delete it yourself afterwards
 ```
+
+For a local wheel, use `python3 -m pip install --no-index './hermind-1.1.2-py3-none-any.whl[encrypted]'` if the
+SQLCipher driver is already installed, or supply the driver's local wheel with `--find-links DIR`. The conversion
+script above runs from the checkout. To run the encrypted server pinned to `v1.1.2`, use
+`uvx --from "hermind[encrypted] @ git+https://github.com/fungane/hermind@v1.1.2" hermind-mcp`.
 
 The copy is verified (same tables and row counts, same `user_version`, `integrity_check`) before `--replace` swaps it in.
 Then put `HERMIND_DB_KEY_FILE` into the environment of **every** process that opens the database: Hermes

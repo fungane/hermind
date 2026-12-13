@@ -19,13 +19,22 @@ to the user word for word; do not improvise a workaround.
 
 ## 0. Get the code
 
+Use a `v1.1.2` checkout. Run `python3 hermind_cli.py ...` from its root. The base CLI and MCP runtime works offline with
+Python 3.10 or newer and its standard library, and uses schema 6. For the MCP route, an existing local wheel supplies
+`hermind` and `hermind-mcp`. The Hermes plugin installer and the setup skill need the checkout. [Local setup commands](docs/setup.md#install)
+
+If you need a checkout, clone the tag and enter the directory.
+
 ```bash
-git clone --branch v1.1.1 https://github.com/fungane/hermind.git ~/hermind && cd ~/hermind
+git clone --branch v1.1.2 https://github.com/fungane/hermind.git
+cd hermind
 ```
 
-The commands below are written as `python3 hermind_cli.py ...` from that folder. If Hermind was installed as a command
-(pip, pipx, `uv tool install`), write `hermind ...`; with uvx only, `uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind ...`. The checkout needs only Python 3.10 or newer; MCP clients that use `--source git`
-also need [uv](https://docs.astral.sh/uv/).
+To run the CLI at the same tag with [uv](https://docs.astral.sh/uv/), use this command.
+
+```bash
+uvx --from git+https://github.com/fungane/hermind@v1.1.2 hermind selftest --json
+```
 
 ## 1. Look first
 
@@ -63,6 +72,8 @@ To have an agent follow this runbook by itself whenever it hears "install Hermin
 
 ## 3a. Hermes agent
 
+Install, dry run, and rollback require local PyYAML to verify a nonblank profile `config.yaml`. Use the Hermes Python environment.
+
 ```bash
 python3 hermind_cli.py install-hermes --profile NAME --dry-run --json    # leave out --profile for the default profile
 python3 hermind_cli.py install-hermes --profile NAME --json              # backs up first and checks the result
@@ -72,9 +83,11 @@ If the dry run's output has `"skipped": true`, Hermes is not installed for this 
 command again without `--dry-run`, it would just fail) and use 3b below instead, unless `--hermes-home` finds it
 somewhere else.
 
-This step is done when the output has `"ok": true` and `verify.files_identical` is true. When the profile already had a
-database, `verify.opens_database_copy` must be true as well (the field is absent on a first install). If `ok` is false,
-the old plugin was left alone or restored; report `error` word for word.
+The dry run checks a snapshot of the selected profile's database, including a custom `db_path`. An incompatible,
+unknown or unreadable database or an unverifiable location stops the operation before plugin replacement.
+After applying, check `ok` and `verify.files_identical`. If the installer found an existing database to copy, also check
+`verify.opens_database_copy`.
+On failure, report `error` to the user.
 
 Then:
 
@@ -84,14 +97,19 @@ Then:
 - Tell the user: "The new code loads after you restart the Hermes gateway and the desktop app. I did not restart
   anything." When the output has `rollback` (an upgrade: there was a plugin before), give them that command too.
 
-Upgrading is the same command run from a checkout of the newer tag.
+Run upgrades from the desired checkout. Preview the printed rollback command by adding `--dry-run --json` and use
+the same profile or `--hermes-home` as the install. Rollback replaces the whole plugin and keeps the live database.
+Restore a verified backup separately if the data must be rolled back. [Checked install and rollback](docs/setup.md#hermes-plugin)
 
 ## 3b. MCP client
 
 ```bash
 python3 hermind_cli.py config --list                                          # client names
-python3 hermind_cli.py config CLIENT --source git --json                      # or --source checkout (no uv or network)
+python3 hermind_cli.py config CLIENT --source checkout --json                # run from the checkout, no uv needed
 ```
+
+For a local wheel, use `hermind config CLIENT --source pipx --json` with `hermind-mcp` on the client's `PATH`.
+Use `--source git` for the `uvx` route pinned to `v1.1.2`. Save the previous client entry so it can be restored if needed.
 
 - **Where to put it:** add `snippet` to the file at `where`, merging with the entries that are already there, or follow
   `apply` when it is a command or a settings screen. Then the user restarts the client.
@@ -107,9 +125,10 @@ python3 hermind_cli.py config CLIENT --source git --json                      # 
 ### Automatic recall in Claude Code (optional, ask first)
 
 On its own, the MCP server answers only when the agent asks it. A hook can look up every prompt. Preview it with
-`python3 hermind_cli.py install-hook --db FILE --json` (or `--db-from-profile NAME`), which changes nothing. Show the
-command to the user, and only then run it with `--write`. That keeps a backup of `~/.claude/settings.json`, leaves other
-hooks alone, and `--remove --write` undoes it. The user restarts Claude Code afterwards.
+`python3 hermind_cli.py install-hook --source checkout --db FILE --json` (or `--db-from-profile NAME`). Show the
+command to the user, then add `--write` to apply it. This keeps a settings backup. Remove the Hermind hook with
+`python3 hermind_cli.py install-hook --remove --write --json`, using the same `--settings FILE` if you set one. To
+restore an older hook, copy its entry from the backup. The user restarts Claude Code afterwards.
 
 ### Notes on another machine (for example Hermes on a VPS, the agent on a laptop)
 

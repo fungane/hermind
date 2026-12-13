@@ -24,6 +24,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 
 try:
@@ -35,7 +36,7 @@ try:
     from .store_consolidate import ConsolidateMixin
     from .store_entities import EntityMixin
     from .store_reads import ReadMixin
-    from .store_schema import SchemaMixin
+    from .store_schema import SchemaMixin, validate_database
     from .store_core import CoreMixin
     from .store_feedback import FeedbackMixin
     from .store_review import ReviewMixin
@@ -51,7 +52,7 @@ except ImportError:  # loaded as a top-level module (tools/, import_hindsight.py
     from store_consolidate import ConsolidateMixin
     from store_entities import EntityMixin
     from store_reads import ReadMixin
-    from store_schema import SchemaMixin
+    from store_schema import SchemaMixin, validate_database
     from store_core import CoreMixin
     from store_feedback import FeedbackMixin
     from store_review import ReviewMixin
@@ -83,8 +84,20 @@ class DecisionStore(SchemaMixin, AuxMixin, EntityMixin, WriteMixin, ConsolidateM
                 except OSError:
                     pass
         self._lock = threading.RLock()
+        # A read/write open can recover a journal or checkpoint an orphaned WAL even if validation fails.
+        path = Path(self.db_path).resolve() if self.db_path != ":memory:" else None
+        has_journal = path is not None and any(Path(str(path) + ext).exists() for ext in ("-wal", "-journal"))
+        if has_journal:
+            with closing(dbdriver.connect(self.db_path, key, _read_only=True)) as reader:
+                validate_database(reader)
         # plain sqlite3 unless a key is set (key= or HERMIND_DB_KEY_FILE / HERMIND_DB_KEY): then SQLCipher, see dbdriver.py
         self.conn = dbdriver.connect(self.db_path, key, check_same_thread=False)
+        if not has_journal:
+            try:
+                validate_database(self.conn)
+            except BaseException:
+                self.conn.close()
+                raise
         self.conn.row_factory = dbdriver.row_factory(self.conn)
         self.encrypted = type(self.conn).__module__.split(".")[0] != "sqlite3"
         if self.db_path != ":memory:":

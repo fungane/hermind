@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -33,12 +34,22 @@ class FolderNotEmpty(Exception):
     """The output folder already has files in it and force was not given."""
 
 
-def _private_write(path: Path, text: str) -> None:
-    """Write *text* to *path* readable by the owner only (mode 600), like the JSON export: notes can be sensitive."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    os.chmod(path, 0o600)                     # a file that existed (--force) would otherwise keep its old mode
+def _private_write(path: Path, text: str, *, force: bool) -> None:
+    """Publish a complete owner-only file after the write and close both succeed."""
+    fd, name = tempfile.mkstemp(prefix=".hermind-export-", dir=path.parent)
+    staged = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        staged.chmod(0o600)
+        if force:
+            staged.replace(path)
+        elif os.name == "nt":
+            staged.rename(path)  # Windows rename fails if the destination exists
+        else:
+            os.link(staged, path)  # publish atomically without replacing an existing file
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def _private_dir(path: Path) -> None:
@@ -96,20 +107,20 @@ def write_folder(store, dest, *, by: str = "kind", include_history: bool = False
             continue
         meta = metas[n["id"]]
         _private_dir(path.parent)
-        _private_write(path, md_notes.render(n, meta))
+        _private_write(path, md_notes.render(n, meta), force=force)
         by_dir[path.parent].append((n, name))
     for d, items in by_dir.items():
         lines = [f"# {d.relative_to(root)}", "", f"{len(items)} notes", ""]
         for n, name in items:
             lines.append(f"- [#{n['id']}]({md_notes.link_target(name)}) {n['kind']} · {md_notes.iso_day(n['created_at'])} · "
                          f"{md_notes.note_status(n)} — {l0(n['content'], 80)}")
-        _private_write(d / "index.md", "\n".join(lines) + "\n")
+        _private_write(d / "index.md", "\n".join(lines) + "\n", force=force)
     top = ["# hermind export", "", f"{len(notes)} notes from {db.name}, layout: by {by}", ""]
     top += [f"- [{d.relative_to(root)}]({md_notes.link_target(d.relative_to(root).as_posix() + '/index.md')}) — {len(items)} notes"
             for d, items in sorted(by_dir.items())]
-    _private_write(root / "index.md", "\n".join(top) + "\n")
+    _private_write(root / "index.md", "\n".join(top) + "\n", force=force)
     _private_write(root / MARKER, json.dumps({"db": str(db), "notes": len(notes), "by": by,
-                                           "exported": export_time()}) + "\n")
+                                           "exported": export_time()}) + "\n", force=force)
     by_status: dict[str, int] = {}
     for n in notes:
         by_status[n["status"]] = by_status.get(n["status"], 0) + 1

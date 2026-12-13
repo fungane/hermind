@@ -10,7 +10,7 @@
 
 [English](README.md) · 繁體中文
 
-![version](https://img.shields.io/badge/version-1.1.1-blue) ![python](https://img.shields.io/badge/python-3.10%2B-blue)
+![version](https://img.shields.io/badge/version-1.1.2-blue) ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![deps](https://img.shields.io/badge/runtime%20deps-stdlib%20only-green) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 </div>
@@ -26,45 +26,62 @@
 這是一個只有三則筆記、只用字詞搜尋的全新資料庫的真實輸出。問題和筆記完全沒有共同字詞時仍然可能找不到；選用的
 [語意搜尋](docs/setup.md#semantic-search)用本機模型補回大部分（下載一次，不需要 API key）。
 
+**在 1.1.2 版中，**編輯會保留指定的英文字母大小寫。使用可見的已合併筆記編號編輯時，
+結果會傳回現行筆記的編號。查閱歷史版本時會按各版本的有效期選取。要求忘記筆記會從資料庫移除相連的編輯紀錄及可追蹤來源的衍生摘要。
+本版亦改進匯出寫入、備份保留及安裝檢查。CLI 和 MCP 的基本執行環境只需 Python 標準函式庫，可離線運作，資料庫結構版本為 6。[更新紀錄](CHANGELOG.md#112)
+
 **1.1.1 的私隱修補：**匯入 Hermind 自身的 JSON 時，指定欄位會移除標記為私密的文字。預覽和套用報告會說明哪些欄位無效及如何處理，但不引用原值。現有紀錄不會被改寫。批次工具及模型請求的修補見[更新紀錄](CHANGELOG.md#111)（英文）。
 
 ## 安裝
 
-**最簡單：叫你的 agent 裝。** 跟它說：*「讀 https://github.com/fungane/hermind 裏的 AGENTS.md，幫我設定好 Hermind。」*
-它會先問你裝在哪裏，給你看預演結果，先備份，最後給你還原指令（[AGENTS.md](AGENTS.md)，英文）。
-
-**Hermes agent**（每輪對話前自動回想、每次回覆後自動記錄、審核佇列）：
+若尚未有 `v1.1.2` 的原始碼，請以下列指令複製該標籤的原始碼並進入目錄。
 
 ```bash
-git clone --branch v1.1.1 https://github.com/fungane/hermind.git ~/hermind
-cd ~/hermind
-python3 hermind_cli.py install-hermes --dry-run     # 顯示會做甚麼；其他 profile 加 --profile NAME
-python3 hermind_cli.py install-hermes               # 先備份，再複製外掛，然後檢查結果
-hermes config set memory.provider hermind           # 之後重新啟動 Hermes gateway／桌面 app
+git clone --branch v1.1.2 https://github.com/fungane/hermind.git
+cd hermind
 ```
 
-**Claude Code、Cursor、Codex 和其他 MCP 客戶端**（需要 [uv](https://docs.astral.sh/uv/)）：
+請在原始碼目錄內執行下方的指令。如由代理代為設定，請提供同一目錄內的安裝手冊。[AGENTS.md](AGENTS.md)（英文）
+
+**Hermes 代理**（自動回想及記錄，附設審核佇列）
+
+若所選設定檔的 `config.yaml` 不是空白，安裝、預覽及還原都須使用備有 PyYAML 的本機 Hermes Python 環境，以驗證該檔案。
 
 ```bash
-claude mcp add hermind -e HERMIND_MCP_WRITE=1 -- uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind-mcp
+python3 hermind_cli.py install-hermes --dry-run --json
+python3 hermind_cli.py install-hermes --json
+hermes config set memory.provider hermind          # 僅首次啟用時執行，然後重新啟動閘道及桌面程式
 ```
 
-其他 20 多個客戶端的設定可以用 `hermind config CLIENT --write` 印出來（[docs/setup.md](docs/setup.md#mcp-clients)，英文）。
-不加 `--write` 的話伺服器是唯讀的：agent 只能回想，不能記錄。單靠 MCP，agent 只會在它自己決定時才查筆記；在 Claude Code
-可以用 `hermind install-hook` 加上每次提問前自動回想（[詳情](docs/setup.md#automatic-recall-in-claude-code)）。實際跑過
-測試的只有 Claude Code 和官方 MCP TypeScript SDK；其他客戶端的設定是按各自的文件寫的。
+如使用具名設定檔，兩條安裝指令均須加上 `--profile NAME`，並以 `hermes -p NAME config set ...` 設定。安裝程式會在
+替換外掛前檢查現有資料庫的副本，升級時亦會列出還原指令。[設定及還原](docs/setup.md#hermes-plugin)（英文）
 
-**檢查一下，再在沒有 agent 的情況下試用：**
+**Claude Code、Cursor、Codex 及其他 MCP 客戶端**
 
 ```bash
-uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind selftest     # 幾秒完成，不碰任何真實資料
-uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind remember "Atlas 的訂單用 PostgreSQL" --keywords "orders database 訂單 資料庫"
-uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind search "訂單用哪個資料庫"
+python3 hermind_cli.py config claude-code --source checkout --json
+python3 hermind_cli.py selftest --json
 ```
 
-`@v1.1.1` 固定安裝測試過的版本；要升級就改這個數字。下面的 `hermind` 代表整句
-`uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind`（或者用
-`uv tool install git+https://github.com/fungane/hermind@v1.1.1` 裝一次指令）。
+把 `claude-code` 換成所用的客戶端名稱，再套用輸出的設定。加上 `--write` 可允許儲存筆記。MCP 伺服器會回應代理的工具呼叫。
+Claude Code 亦可選用[回想掛鈎](docs/setup.md#automatic-recall-in-claude-code)，在每次提問前搜尋筆記。較早的檢查涵蓋 Claude Code
+及官方 MCP TypeScript SDK，其餘設定範例依照各客戶端的文件編寫。[MCP 客戶端](docs/setup.md#mcp-clients)（英文）
+
+也可直接在測試資料庫內儲存及搜尋一則筆記：
+
+```bash
+python3 hermind_cli.py remember --db ./example.db "Atlas 的訂單用 PostgreSQL" --keywords "orders database 訂單 資料庫"
+python3 hermind_cli.py search --db ./example.db "訂單用哪個資料庫"
+```
+
+也可用 `uvx` 執行固定為 `v1.1.2` 版的命令列工具。
+
+```bash
+uvx --from git+https://github.com/fungane/hermind@v1.1.2 hermind selftest
+```
+
+下文的 `hermind` 指已安裝套件所提供的指令。在原始碼目錄可改用 `python3 hermind_cli.py`。
+本機 wheel 套件與客戶端的設定指令見[安裝說明](docs/setup.md#install)（英文）。
 
 ## 你的資料
 
@@ -76,15 +93,16 @@ uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind search "訂單�
 兩個途徑用不同的檔案，除非你指定同一個（`hermind config CLIENT --db-from-profile NAME`）。每個都是只有你能讀的單一
 SQLite 檔。
 
-- **匯出**全部：`hermind export --out notes.json`（也可以用 `--format jsonl`，或 `--format markdown --out DIR`）。
+- **匯出**筆記及歷史紀錄可用 `hermind export --out notes.json`，亦可選用 JSONL 或 Markdown 格式。
+  檔案會在寫入完成後逐一發佈。若 Markdown 匯出中途失敗，資料夾可能保留較早完成的檔案。
 - **匯入** Markdown 資料夾、Claude Code、ChatGPT 或 Claude 的匯出檔、指示檔案或另一個 Hermind：`hermind import SOURCE`
   先預覽，`--apply` 先備份再匯入，`--revert` 可以撤回。
-- **刪除**一則筆記用 `memory_forget` 工具（Hermes 外掛有；MCP 伺服器要加
-  `--write --tools search,get,remember,update,forget` 才有）。**完全移除**：[docs/import-export.md](docs/import-export.md#uninstall)
-  列出 Hermind 可能建立的每個檔案。
-- **升級**前會先複製資料庫（`memory.db.bak-v<N>-...`，保留最新三份）；複製失敗就不會升級。
-
-詳情：[docs/import-export.md](docs/import-export.md)（英文）。
+- **編輯**請用 `memory_update`，並提交完整替換文字，包括須保留的細節。後續操作請使用傳回的筆記編號。
+  `memory_get` 可顯示編輯紀錄，`as_of` 可查閱指定日期有效的版本。
+- **忘記**請用 `memory_forget`。Hermes 內建此工具，MCP 須加上 `--write --tools search,get,remember,update,forget`。
+  如操作涉及可見範圍以外的筆記，MCP 會拒絕。客戶端的對話紀錄、以往的匯出檔及備份仍可能載有相關文字。[私隱說明](docs/privacy.md#forgetting-a-note)（英文）
+- **備份**應在更換程式或資料前進行。資料庫結構升級保留最新三份升級備份。手動封存則按來源資料庫各自保留，
+  即使共用同一目的地亦然。[匯入、匯出及備份](docs/import-export.md)（英文）
 
 ### 專案
 
@@ -124,7 +142,6 @@ SQLite 檔。
 
 | | |
 |---|---|
-| 安裝套件（wheel，沒有依賴） | 約 240 KB |
 | MCP 伺服器做完 20 次搜尋後 | 閒置約 29 MB 記憶體，尖峰約 40 MB |
 | 資料庫 | 每 5,000 則短筆記約 6 MB |
 | 選用的語意搜尋（獨立的 worker，閒置 5 分鐘後自動結束） | 運行時約 180 至 960 MB 記憶體，視乎模型 |
@@ -150,7 +167,7 @@ LLM 端點（預設關閉）、語意搜尋的一次性模型下載，以及你�
 不常見的格式，儲存的文字也仍然可能帶有提示注入；兩者都只是減少，不是消除。完整清單和加密指南見
 [docs/privacy.md](docs/privacy.md)（英文）。保安漏洞請按 [SECURITY.md](.github/SECURITY.md) 私下報告。
 
-## 文件（英文）
+## 文件
 
 | | |
 |---|---|
@@ -159,7 +176,7 @@ LLM 端點（預設關閉）、語意搜尋的一次性模型下載，以及你�
 | [docs/privacy.md](docs/privacy.md) | 儲存甚麼、甚麼可能離開機器、加密 |
 | [docs/how-it-works.md](docs/how-it-works.md) | 資料模型、搜尋與排序、每個工具、召回測量 |
 | [docs/limitations.md](docs/limitations.md) | 還未做得好的地方 |
-| [AGENTS.md](AGENTS.md) · [CHANGELOG.md](CHANGELOG.md) | 給 AI agent 的安裝手冊 · 每個版本的改動 |
+| [AGENTS.md](AGENTS.md) · [CHANGELOG.md](CHANGELOG.md) | 代理安裝手冊（英文）及版本紀錄 |
 
 ## 狀態與支援
 

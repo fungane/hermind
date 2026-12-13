@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 from collections import Counter
-from typing import Iterable
+from typing import Callable, Iterable
 
 try:
     from .screen import strip_private_label
@@ -117,6 +117,30 @@ def check_text(content: str, keywords: str | Iterable[str] = "", *, screen: bool
 class WriteMixin:
     # -- writes -------------------------------------------------------------------------------------------------
 
+    @contextlib.contextmanager
+    def _add_transaction(self, commit: bool):
+        with self._lock:
+            nested = self.conn.in_transaction
+            if nested:
+                self.conn.execute("SAVEPOINT add_note")
+            else:
+                # Reserve the writer before reading tombstones so forget cannot slip in before dedup or insert.
+                self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                if nested:
+                    self.conn.execute("RELEASE add_note")
+                elif commit:
+                    self.conn.commit()
+            except BaseException:
+                self._ent_cache = None
+                if not nested:
+                    self.conn.rollback()
+                elif self.conn.in_transaction:
+                    self.conn.execute("ROLLBACK TO add_note")
+                    self.conn.execute("RELEASE add_note")
+                raise
+
     def add(self, content: str, kind: str = "chat", keywords: str | Iterable[str] = "", *,
             created_at: float | None = None, expires_at: float | None = None, source_session: str = "",
             pinned: bool = False, dedup_threshold: float | None = None, entities: Iterable[str] = (),
@@ -134,8 +158,8 @@ class WriteMixin:
         expiry: an explicit save from the CLI or a tool uses it when no kind was chosen, see store_common.explicit_never_expires;
         the same happens when the kind itself never expires, e.g. "decision"; reset_expiry=False turns this off for a writer
         that is not trusted, whose re-save must not change an existing note's expiry); touch_existing=False leaves an exact duplicate untouched (no proof_count
-        bump); commit=False leaves the transaction open so the caller can commit many notes at once; exact_entities=True
-        links the note to the *entities* given and to nothing else (see _link_entities).
+        bump). commit=False leaves the transaction open on success for the caller to commit. An already active
+        transaction stays under the caller's control. exact_entities=True links only the given *entities* (see _link_entities).
         project (keyword-only, default None = unknown): the working directory the note was written in, already normalised
         (project.py). It is stored on a NEW note only and never read back into a note dict, a tool result or an export;
         an exact duplicate or a near-twin that add() returns keeps the project it has."""
@@ -163,11 +187,11 @@ class WriteMixin:
         if expires_at is None and not pinned and not never_expires:
             expires_at = default_expiry(kind, created_at)
         h = _digest(content)
-        with self._lock, (self.conn if commit else contextlib.nullcontext()):
+        scope = _clean_scope(scope) if scope else self.scope
+        tags = _clean_tags(_public_tags(tags))
+        with self._add_transaction(commit):
             if self.conn.execute("SELECT 1 FROM tombstones WHERE digest=?", (h,)).fetchone():
                 raise RefusedWrite(FORGOTTEN_REFUSAL)
-            scope = _clean_scope(scope) if scope else self.scope
-            tags = _clean_tags(_public_tags(tags))
             row = self.conn.execute("SELECT id FROM notes WHERE content_hash=? AND scope=?", (h, scope)).fetchone()
             if row:
                 if touch_existing:
@@ -207,17 +231,20 @@ class WriteMixin:
         self.conn.executemany("INSERT OR REPLACE INTO postings(term, note_id, field, tf) VALUES (?,?,?,?)", rows)
 
     def update_keywords(self, note_id: int, keywords: str) -> bool:
-        keywords = " ".join(strip_private_label(keywords or "").split())
         with self._lock, self.conn:
             if not self.conn.execute("SELECT 1 FROM notes WHERE id=?", (note_id,)).fetchone():
                 return False
-            ktoks = tokenize(keywords)
-            self.conn.execute("UPDATE notes SET keywords=?, doc_len_keywords=? WHERE id=?",
-                              (keywords, len(ktoks), note_id))
-            self.conn.execute("DELETE FROM postings WHERE note_id=? AND field=?", (note_id, FIELD_KEYWORDS))
-            self.conn.executemany("INSERT INTO postings(term, note_id, field, tf) VALUES (?,?,?,?)",
-                                  [(t, note_id, FIELD_KEYWORDS, n) for t, n in Counter(ktoks).items()])
+            self._write_note_keywords(note_id, keywords)
             return True
+
+    def _write_note_keywords(self, note_id: int, keywords: str) -> None:
+        keywords = " ".join(strip_private_label(keywords or "").split())
+        ktoks = tokenize(keywords)
+        self.conn.execute("UPDATE notes SET keywords=?, doc_len_keywords=? WHERE id=?",
+                          (keywords, len(ktoks), note_id))
+        self.conn.execute("DELETE FROM postings WHERE note_id=? AND field=?", (note_id, FIELD_KEYWORDS))
+        self.conn.executemany("INSERT INTO postings(term, note_id, field, tf) VALUES (?,?,?,?)",
+                              [(t, note_id, FIELD_KEYWORDS, n) for t, n in Counter(ktoks).items()])
 
     def _index_field(self, nid: int, field: int, text: str) -> None:
         self.conn.execute("DELETE FROM postings WHERE note_id=? AND field=?", (nid, field))
@@ -353,10 +380,14 @@ class WriteMixin:
         self.conn.executemany("INSERT INTO postings(term, note_id, field, tf) VALUES (?,?,?,1)",
                               [(t, note_id, FIELD_LEARNED) for t in dict.fromkeys(terms)])
 
-    def _delete_ids(self, ids: list[int]) -> None:
+    def _delete_ids(self, ids: list[int], *, remove_co_mentions: bool = False) -> None:
         for i in range(0, len(ids), 500):
             chunk = ids[i:i + 500]
             q = ",".join("?" * len(chunk))
+            if remove_co_mentions:
+                self._take_back_entity_links([entity[0] for entity in links]
+                                             for links in self.note_entities(chunk).values())
+            self.conn.execute(f"DELETE FROM meta WHERE key IN ({q})", [f"supersession_end:{i}" for i in chunk])
             # one off for every deleted note that is linked to the entity: notes that share an entity lower it together
             self.conn.executemany("UPDATE entities SET df=df-? WHERE id=?", self.conn.execute(
                 f"SELECT COUNT(*), entity_id FROM note_entities WHERE note_id IN ({q}) GROUP BY entity_id", chunk).fetchall())
@@ -371,23 +402,100 @@ class WriteMixin:
                               chunk)
             self.conn.execute(f"DELETE FROM note_links WHERE src IN ({q}) OR dst IN ({q})", chunk + chunk)
 
+    def _forget_family(self, note_id: int):
+        # canonical_id is a flattened search pointer. Restore keeps version_of links to the owning note.
+        return {row["id"]: row for row in self.conn.execute("""
+            WITH RECURSIVE family(id) AS (
+                SELECT id FROM notes WHERE id=?
+                UNION
+                SELECT n.id FROM family f JOIN note_links l ON l.dst=f.id JOIN notes n ON n.id=l.src
+                WHERE l.rel = 'version_of' OR (l.rel = 'merged_into' AND n.status IN ('merged', 'superseded'))
+            )
+            SELECT n.id, n.scope, n.content FROM family f JOIN notes n ON n.id=f.id
+        """, (note_id,))}
+
+    def _forget_survivors(self, deleted):
+        rows = {}
+        ids = list(deleted)
+        for i in range(0, len(ids), 400):
+            chunk = ids[i:i + 400]
+            q = ",".join("?" * len(chunk))
+            rows.update((row["id"], row) for row in self.conn.execute(f"""
+                WITH RECURSIVE connected(id) AS (
+                    SELECT id FROM notes WHERE id IN ({q})
+                    UNION
+                    SELECT n.id FROM connected c JOIN note_links l ON l.dst=c.id JOIN notes n ON n.id=l.src
+                    WHERE l.rel IN ('merged_into', 'version_of', 'superseded_by')
+                      AND n.status IN ('merged', 'superseded')
+                ), affected(id) AS (
+                    SELECT id FROM connected
+                    UNION
+                    SELECT id FROM notes WHERE canonical_id IN ({q})
+                )
+                SELECT n.id, n.scope, n.status, n.canonical_id FROM affected a JOIN notes n ON n.id=a.id
+            """, chunk + chunk))
+        roots = {}
+        reactivated = set()
+        changes = []
+        for i, row in rows.items():
+            if i in deleted:
+                continue
+            # Walk up actual surviving links, memoizing the new root for each branch.
+            path = set()
+            current = i
+            while current in rows and current not in roots and current not in path:
+                path.add(current)
+                member = rows[current]
+                if member["status"] == "active":
+                    roots[current] = current
+                    break
+                link = self.conn.execute(
+                    "SELECT l.dst, l.rel, p.canonical_id FROM note_links l JOIN notes p ON p.id=l.dst "
+                    "WHERE l.src=? AND l.rel IN ('merged_into', 'version_of', 'superseded_by') "
+                    "ORDER BY l.dst, l.rel LIMIT 1", (current,)).fetchone()
+                if not link or link["dst"] in deleted:
+                    if link and link["rel"] == "superseded_by" and member["status"] == "superseded":
+                        reactivated.add(current)
+                    roots[current] = current if current in reactivated else None
+                    break
+                if link["dst"] not in rows:
+                    roots[link["dst"]] = link["canonical_id"] or link["dst"]
+                current = link["dst"]
+            root = roots.get(current)
+            roots.update(dict.fromkeys(path, root))
+            canonical = None if root == i else root
+            if i in reactivated or canonical != row["canonical_id"]:
+                changes.append((row, "active" if i in reactivated else row["status"], canonical))
+        return changes
+
     def forget(self, note_id: int, now: float | None = None) -> bool:
-        """Delete a note together with its merged duplicates and its own edit history, and leave a tombstone
-        (normalised digest) for each, so auto-capture cannot re-create them. Older states superseded by it come
-        back as active notes."""
+        """Delete a note, its merged duplicates and their edit history, leaving tombstones. Surviving older facts
+        superseded by deleted notes become active again."""
+        return self._forget_scoped(note_id, now)
+
+    def _forget_scoped(self, note_id: int, now: float | None = None, *, scopes=None) -> bool:
         now = _now() if now is None else now
         with self._lock, self.conn:
-            row = self.conn.execute("SELECT content_hash FROM notes WHERE id=?", (note_id,)).fetchone()
-            if not row:
+            if not self.conn.in_transaction:
+                self.conn.execute("BEGIN IMMEDIATE")
+            deleted = self._forget_family(note_id)
+            if not deleted:
                 return False
-            behind = [r[0] for r in self.conn.execute(
-                "SELECT src FROM note_links WHERE dst=? AND rel IN ('merged_into', 'version_of')", (note_id,))]
-            ids = [note_id] + behind
-            q = ",".join("?" * len(ids))
-            self.conn.executemany("INSERT OR IGNORE INTO tombstones(digest, note_id, created_at) VALUES (?,?,?)",
-                                  [(_digest(r[0]), r[1], now) for r in self.conn.execute(
-                                      f"SELECT content, id FROM notes WHERE id IN ({q})", ids)])
-            self._delete_ids(ids)
+            self._add_dependent_summaries(deleted)
+            changes = self._forget_survivors(deleted)
+            if scopes is not None and (any(row["scope"] not in scopes for row in deleted.values()) or
+                                       any(row["scope"] not in scopes for row, _, _ in changes)):
+                raise RefusedWrite("cannot forget this note within the current scope")
+            self.conn.executemany("UPDATE notes SET status=?, canonical_id=? WHERE id=?",
+                                  [(status, canonical, row["id"]) for row, status, canonical in changes])
+            for row, status, _ in changes:
+                if row["status"] == "superseded" and status == "active":
+                    self._clear_supersession_end(row["id"])
+            # A NULL owner marks an explicit forget, even if the digest was already soft-rejected.
+            self.conn.executemany("INSERT INTO tombstones(digest, note_id, created_at) VALUES (?,NULL,?) "
+                                  "ON CONFLICT(digest) DO UPDATE SET note_id=NULL",
+                                  [(_digest(row["content"]), now) for row in deleted.values()])
+            self._delete_ids(list(deleted), remove_co_mentions=True)
             return True
 
     def is_forgotten(self, content: str) -> bool:
@@ -405,12 +513,91 @@ class WriteMixin:
             return round(self.conn.execute("SELECT trust FROM notes WHERE id=?", (note_id,)).fetchone()[0], 3)
 
     def update(self, note_id: int, content: str, keywords: str | None = None, now: float | None = None) -> bool:
-        """Replace a note's text in place (same id). Raises RefusedWrite for credential-like text and for text that was
-        forgotten (tombstoned), like add(). The old text is kept as a hidden history row
-        (status='superseded', valid_to=now, link 'version_of') so reflect/history still show what it said. The note
-        itself gets valid_from=now if it had none (the new text is valid from the update), so an as_of search before
-        the update finds the old version and one after it finds the new text."""
-        now = _now() if now is None else now
+        """Replace a note's text in place. Raises RefusedWrite for credential-like or forgotten (tombstoned) text,
+        like add(). The old text is kept as a hidden history row
+        (status='superseded', link 'version_of'). Edits advance validity starts set by earlier edits while keeping
+        explicit validity windows."""
+        edited_id, _ = self._update_note(note_id, content, keywords, now)
+        return edited_id is not None
+
+    @contextlib.contextmanager
+    def _edit_transaction(self):
+        with self._lock:
+            try:
+                with self.conn:
+                    if not self.conn.in_transaction:
+                        # Reserve the write before reading the note or review state on a shared database.
+                        self.conn.execute("BEGIN IMMEDIATE")
+                    yield
+            except BaseException:
+                self._ent_cache = None  # linking can have cached entities that were rolled back
+                raise
+
+    def _update_target(self, note_id: int, scopes: list[str] | None):
+        """Resolve an edit's target inside its write transaction."""
+        current = note_id
+        seen = set()
+        while current not in seen:
+            seen.add(current)
+            row = self.conn.execute("SELECT * FROM notes WHERE id=?", (current,)).fetchone()
+            if row is None:
+                return None
+            if scopes is not None and row["scope"] not in scopes:
+                raise ValueError(f"no note #{note_id}. Do not guess ids; find it with memory_search first.")
+            if row["status"] == "active":
+                return row
+            if row["status"] != "merged":
+                return None
+            # canonical_id is flattened through supersession as well as merges. Follow the actual merge edge.
+            links = self.conn.execute("SELECT dst FROM note_links WHERE src=? AND rel='merged_into' LIMIT 2",
+                                      (current,)).fetchall()
+            if len(links) != 1:
+                return None
+            current = links[0][0]
+        return None
+
+    def _update_note(self, note_id: int, content: str, keywords: str | None, now: float | None = None, *,
+                     hold_reason: Callable[[bool], str] | None = None,
+                     scopes: list[str] | None = None) -> tuple[int | None, str]:
+        """Return the edited ID and review reason, or (None, '') if there is no active target."""
+        content, keywords = self._clean_edit_text(content, keywords)
+        with self._edit_transaction():
+            now = _now() if now is None else now
+            self._check_edit_tombstone(content)
+            old = self._update_target(note_id, scopes)
+            if old is None:
+                return None, ""
+            note_id = old["id"]
+            pending = old["review"] == "pending"
+            changed = self._write_note_edit(old, content, keywords, now)
+            hold = hold_reason(bool(old["pinned"])) if changed and hold_reason is not None else ""
+            if hold and not pending:
+                self.conn.execute("UPDATE notes SET review='pending' WHERE id=?", (note_id,))
+            return note_id, hold or ("all" if pending else "")
+
+    def _refresh_extracted_twin(self, note_id: int, text: str, aliases: str) -> bool:
+        """Refresh the selected row and count its proof in the same transaction."""
+        with self._edit_transaction():
+            now = _now()
+            # Selection can race a fold, a review or a pin. Automatic refresh uses this ID only.
+            old = self.conn.execute(
+                "SELECT * FROM notes WHERE id=? AND status='active' AND pinned=0 AND locked=0 "
+                "AND (expires_at IS NULL OR expires_at>?)", (note_id, now)).fetchone()
+            scopes = self._scopes(None)
+            if old is None or (scopes is not None and old["scope"] not in scopes):
+                return False
+            merged = " ".join(dict.fromkeys((old["keywords"] + " " + aliases).split()))
+            content, keywords = self._clean_edit_text(text, merged)
+            self._check_edit_tombstone(content)
+            if len(text) >= 0.8 * len(old["content"]):
+                self._write_note_edit(old, content, keywords, now)
+            else:
+                self._write_note_keywords(note_id, merged)
+            self.conn.execute("UPDATE notes SET proof_count=proof_count+1 WHERE id=?", (note_id,))
+            return True
+
+    @staticmethod
+    def _clean_edit_text(content: str, keywords: str | None) -> tuple[str, str | None]:
         content, hidden = strip_private((content or "").strip())
         keywords = strip_private(keywords)[0] if keywords else keywords
         content = content.strip()
@@ -421,47 +608,50 @@ class WriteMixin:
         reason = looks_secret(content) or looks_secret(keywords or "")
         if reason:
             raise RefusedWrite(f"refused: {reason}; store a description without the secret value")
-        with self._lock, self.conn:
-            if self.conn.execute("SELECT 1 FROM tombstones WHERE digest=?", (_digest(content),)).fetchone():
-                raise RefusedWrite(FORGOTTEN_REFUSAL)       # the same rule as add(): forgotten text does not come back
-            self.conn.execute("DELETE FROM vectors WHERE note_id=?", (note_id,))   # text changed: re-embed later
-            old = self.conn.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
-            if not old:
-                return False
-            if keywords is None:
-                keywords = old["keywords"]
-            keywords = " ".join(keywords.split())
-            h = _digest(content)
-            if h == old["content_hash"] and keywords == old["keywords"]:
-                return True
-            hist = self._insert_history_row(
-                content=old["content"], kind=old["kind"], keywords=old["keywords"], created_at=old["created_at"],
-                expires_at=old["expires_at"], source_session=old["source_session"], pinned=old["pinned"],
-                doc_len_content=old["doc_len_content"], doc_len_keywords=old["doc_len_keywords"],
-                event_at=old["event_at"], proof_count=1, status="superseded", canonical_id=note_id, consolidated_at=now,
-                trust=old["trust"], valid_to=now if old["valid_to"] is None else min(now, old["valid_to"]),
-                scope=old["scope"], tags=old["tags"], review=old["review"], valid_from=old["valid_from"],
-                project=old["project"])
-            self.conn.execute("UPDATE postings SET note_id=? WHERE note_id=?", (hist, note_id))
-            self.conn.execute("UPDATE note_entities SET note_id=? WHERE note_id=?", (hist, note_id))
-            self.conn.execute("INSERT OR IGNORE INTO note_links(src, dst, rel, created_at) VALUES (?,?,?,?)",
-                              (hist, note_id, "version_of", now))
-            ctoks, ktoks = tokenize(content), tokenize(keywords)
-            ev = parse_dates(core_text(content), ref=now) or parse_dates(content, ref=now)
-            self.conn.execute("UPDATE notes SET content=?, keywords=?, content_hash=?, doc_len_content=?, "
-                              "doc_len_keywords=?, event_at=?, consolidated_at=NULL, candidate=0, "
-                              "valid_from=COALESCE(valid_from, ?) WHERE id=?",
-                              (content, keywords, h, len(ctoks), len(ktoks), ev[0] if ev else old["event_at"],
-                               now, note_id))
-            self._index(note_id, ctoks, ktoks)
-            self.conn.execute("UPDATE notes SET gen_keywords='', gen_at=NULL, gen_model='' WHERE id=?", (note_id,))
-            self.conn.execute("UPDATE postings SET note_id=? WHERE note_id=? AND field=?", (note_id, hist, FIELD_LEARNED))
-            self.conn.execute("DELETE FROM postings WHERE note_id=? AND field=?", (hist, FIELD_GEN))
-            given = [r[0] for r in self.conn.execute(
-                "SELECT e.name FROM note_entities ne JOIN entities e ON e.id=ne.entity_id WHERE ne.note_id=?",
-                (hist,))]
-            self._link_entities(note_id, content, given)
-            return True
+        return content, keywords
+
+    def _check_edit_tombstone(self, content: str) -> None:
+        if self.conn.execute("SELECT 1 FROM tombstones WHERE digest=?", (_digest(content),)).fetchone():
+            raise RefusedWrite(FORGOTTEN_REFUSAL)
+
+    def _write_note_edit(self, old, content: str, keywords: str | None, now: float) -> bool:
+        """Write an edit of a row already selected in the caller's write transaction."""
+        note_id = old["id"]
+        if keywords is None:
+            keywords = old["keywords"]
+        keywords = " ".join(keywords.split())
+        if content == old["content"] and keywords == old["keywords"]:
+            return False
+        h = _digest(content)
+        self.conn.execute("DELETE FROM vectors WHERE note_id=?", (note_id,))
+        hist = self._insert_history_row(
+            content=old["content"], kind=old["kind"], keywords=old["keywords"], created_at=old["created_at"],
+            expires_at=old["expires_at"], source_session=old["source_session"], pinned=old["pinned"],
+            doc_len_content=old["doc_len_content"], doc_len_keywords=old["doc_len_keywords"],
+            event_at=old["event_at"], proof_count=1, status="superseded", canonical_id=note_id, consolidated_at=now,
+            trust=old["trust"], valid_to=self._edit_history_end(old, now),
+            scope=old["scope"], tags=old["tags"], review=old["review"], valid_from=old["valid_from"],
+            project=old["project"])
+        self.conn.execute("UPDATE postings SET note_id=? WHERE note_id=?", (hist, note_id))
+        self.conn.execute("UPDATE note_entities SET note_id=? WHERE note_id=?", (hist, note_id))
+        self.conn.execute("INSERT OR IGNORE INTO note_links(src, dst, rel, created_at) VALUES (?,?,?,?)",
+                          (hist, note_id, "version_of", now))
+        ctoks, ktoks = tokenize(content), tokenize(keywords)
+        ev = parse_dates(core_text(content), ref=now) or parse_dates(content, ref=now)
+        self.conn.execute("UPDATE notes SET content=?, keywords=?, content_hash=?, doc_len_content=?, "
+                          "doc_len_keywords=?, event_at=?, consolidated_at=NULL, candidate=0, "
+                          "valid_from=? WHERE id=?",
+                          (content, keywords, h, len(ctoks), len(ktoks), ev[0] if ev else old["event_at"],
+                           self._edit_start(old, now), note_id))
+        self._index(note_id, ctoks, ktoks)
+        self.conn.execute("UPDATE notes SET gen_keywords='', gen_at=NULL, gen_model='' WHERE id=?", (note_id,))
+        self.conn.execute("UPDATE postings SET note_id=? WHERE note_id=? AND field=?", (note_id, hist, FIELD_LEARNED))
+        self.conn.execute("DELETE FROM postings WHERE note_id=? AND field=?", (hist, FIELD_GEN))
+        given = [r[0] for r in self.conn.execute(
+            "SELECT e.name FROM note_entities ne JOIN entities e ON e.id=ne.entity_id WHERE ne.note_id=?",
+            (hist,))]
+        self._link_entities(note_id, content, given)
+        return True
 
     def _insert_history_row(self, *, content, kind, keywords, created_at, expires_at, source_session, pinned,
                             doc_len_content, doc_len_keywords, event_at, proof_count, status, canonical_id,
@@ -560,9 +750,32 @@ class WriteMixin:
                 sets.append("valid_from=?"); args.append(vf)
             if valid_to is not _UNSET:
                 sets.append("valid_to=?"); args.append(vt)
+                self.conn.execute("UPDATE meta SET value='' WHERE key=?", (f"supersession_end:{note_id}",))
             if sets:
                 self.conn.execute(f"UPDATE notes SET {', '.join(sets)} WHERE id=?", (*args, note_id))
             return True
+
+    @staticmethod
+    def _edit_history_end(old, now: float) -> float:
+        start = old["created_at"] if old["valid_from"] is None else old["valid_from"]
+        end = now if old["valid_to"] is None else min(now, old["valid_to"])
+        # Text replaced before its validity begins has an empty history interval.
+        return max(start, end)
+
+    def _edit_start(self, old, now: float) -> float | None:
+        valid_from, valid_to = old["valid_from"], old["valid_to"]
+        start = old["created_at"] if valid_from is None else valid_from
+        if now < start or (valid_to is not None and now >= valid_to):
+            return valid_from
+        if valid_from is None:
+            return now
+        # An edit-generated start matches the end of the version it replaced and the time of that edit.
+        edit = self.conn.execute(
+            "SELECT 1 FROM note_links l JOIN notes h ON h.id=l.src "
+            "WHERE l.dst=? AND l.rel='version_of' AND l.created_at=? AND h.valid_to=l.created_at "
+            "AND (h.valid_from IS NULL OR h.valid_from < l.created_at) LIMIT 1",
+            (old["id"], valid_from)).fetchone()
+        return now if edit else valid_from
 
     def find_by_content(self, content: str, source_session: str | None = None) -> int | None:
         """Id of the note whose normalised text equals *content* (optionally from one source), else None."""

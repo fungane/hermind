@@ -8,11 +8,11 @@ from typing import Iterable
 
 try:
     from .store_common import (
-        _clean_tags, _entity_key, _now, day_bounds
+        _clean_tags, _entity_key, _now, day_bounds, valid_at
     )
 except ImportError:  # loaded as a top-level module (tools/)
     from store_common import (
-        _clean_tags, _entity_key, _now, day_bounds
+        _clean_tags, _entity_key, _now, day_bounds, valid_at
     )
 
 
@@ -23,6 +23,11 @@ class ReadMixin:
         with self._lock:
             r = self.conn.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
         return self._row(r) if r else None
+
+    def _drop_deleted_notes(self, notes: list[dict]) -> list[dict]:
+        with self._lock:
+            present = self._fetch(n["id"] for n in notes)
+        return [n for n in notes if n["id"] in present]
 
     def list(self, kind: str | None = None, limit: int = 20, now: float | None = None,
              include_expired: bool = False, include_hidden: bool = False, scope: str | None = None,
@@ -91,6 +96,42 @@ class ReadMixin:
             out[r[0]].append((r[1], r[2], r[3]))
         return out
 
+    def _historical_ids(self, rows: Iterable[sqlite3.Row], day_end: float) -> set[int]:
+        """Intersect stored validity windows with the wording in force at the end of the day."""
+        valid = {r["id"] for r in rows if valid_at(r, day_end)}
+        ids = list(valid)
+        if not ids:
+            return valid
+        # Imports recreate links at import time and carry the original validity end on the snapshot.
+        imported = self.conn.execute("SELECT 1 FROM sqlite_master WHERE name='import_batch_notes'").fetchone()
+        import_join = "LEFT JOIN import_batch_notes b ON b.note_id=h.id" if imported else ""
+        edit_time = "CASE WHEN b.note_id IS NULL THEN l.created_at ELSE h.valid_to END" if imported else "l.created_at"
+        for i in range(0, len(ids), 400):
+            chunk = ids[i:i + 400]
+            q = ",".join("?" * len(chunk))
+            edits = self.conn.execute(f"""
+                WITH families(id) AS (
+                    SELECT id FROM notes WHERE id IN ({q})
+                    UNION
+                    SELECT dst FROM note_links WHERE src IN ({q}) AND rel='version_of'
+                )
+                SELECT DISTINCT l.src, l.dst, {edit_time} AS edited_at,
+                       n.status='superseded' AND n.valid_to < ? AS closed
+                FROM families f JOIN note_links l ON l.dst=f.id JOIN notes h ON h.id=l.src JOIN notes n ON n.id=l.dst
+                {import_join}
+                WHERE l.rel='version_of' AND h.status!='merged' AND h.scope=n.scope AND h.valid_to IS NOT NULL
+                ORDER BY l.dst, edited_at, l.src
+            """, (*chunk, *chunk, day_end))
+            # The first edit after the requested day retired the wording in force on that day.
+            selected = set()
+            for src, dst, edited_at, closed in edits:
+                if closed or edited_at < day_end or dst in selected:
+                    valid.discard(src)
+                else:
+                    selected.add(dst)
+                    valid.discard(dst)
+        return valid
+
     def related(self, entity: str, limit: int = 20, now: float | None = None, timeline: bool = False,
                 as_of=None) -> dict:
         """Notes about an entity (name or alias) plus its most co-mentioned entities. timeline=True lists them oldest
@@ -98,10 +139,8 @@ class ReadMixin:
         as_of ('YYYY-MM-DD'): only notes valid on that day (see search); superseded versions are kept."""
         now = _now() if now is None else now
         as_end = day_bounds(as_of)[1] if as_of not in (None, "") else None
-        vsql = (" AND COALESCE(n.valid_from, n.created_at) < ? AND (n.valid_to IS NULL OR n.valid_to >= ?)"
-                if as_end is not None else "")
-        vargs = (as_end, as_end) if as_end is not None else ()
         timeline = timeline or as_end is not None
+        limit = int(limit)
         with self._lock:
             ids = self.detect_entities(entity)
             key = _entity_key(entity)
@@ -113,19 +152,17 @@ class ReadMixin:
             eid = next(iter(ids))
             ent = self.conn.execute("SELECT * FROM entities WHERE id=?", (eid,)).fetchone()
             statuses = "('active','superseded')" if timeline else "('active')"
-            order = "ASC" if timeline else "DESC"
-            rows = self.conn.execute(
-                "SELECT n.* FROM note_entities ne JOIN notes n ON n.id=ne.note_id WHERE ne.entity_id=? AND "
-                f"n.status IN {statuses} AND (n.expires_at IS NULL OR n.expires_at > ? OR n.pinned=1 OR n.status='superseded')"
-                f"{vsql} ORDER BY COALESCE(n.event_at, n.created_at) {order}, n.id {order} LIMIT ?",
-                (eid, now, *vargs, int(limit))).fetchall()
-            if timeline and len(rows) == int(limit):   # keep the NEWEST `limit` notes, still shown oldest first
-                rows = self.conn.execute(
-                    "SELECT * FROM (SELECT n.* FROM note_entities ne JOIN notes n ON n.id=ne.note_id WHERE ne.entity_id=? "
-                    "AND n.status IN ('active','superseded') AND (n.expires_at IS NULL OR n.expires_at > ? OR n.pinned=1 "
-                    f"OR n.status='superseded'){vsql} ORDER BY COALESCE(n.event_at, n.created_at) DESC, n.id DESC "
-                    "LIMIT ?) ORDER BY COALESCE(event_at, created_at) ASC, id ASC",
-                    (eid, now, *vargs, int(limit))).fetchall()
+            sql = ("SELECT n.* FROM note_entities ne JOIN notes n ON n.id=ne.note_id WHERE ne.entity_id=? AND "
+                   f"n.status IN {statuses} AND (n.expires_at IS NULL OR n.expires_at > ? OR n.pinned=1 "
+                   "OR n.status='superseded') ORDER BY COALESCE(n.event_at, n.created_at) DESC, n.id DESC")
+            rows = self.conn.execute(sql + " LIMIT ?", (eid, now, limit if as_end is None else -1)).fetchall()
+            if as_end is not None:
+                valid = self._historical_ids(rows, as_end)
+                rows = [r for r in rows if r["id"] in valid]
+                if limit >= 0:
+                    rows = rows[:limit]
+            if timeline:  # keep the newest matches, shown oldest first
+                rows.reverse()
             notes = [self._row(r) for r in rows]
             if timeline:
                 stale = self.stale_ids([n["id"] for n in notes])

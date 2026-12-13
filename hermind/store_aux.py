@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
-from collections import Counter
+from collections import Counter, defaultdict
 from typing import Iterable
 
 try:
     from .store_common import (
-        ACCESS_FLUSH_SECONDS, DAY, TRUST_HIDE_BELOW, _clean_tags, _now, _parse_when, day_bounds, strip_private, valid_at
+        ACCESS_FLUSH_SECONDS, DAY, RefusedWrite, _clean_tags, _now, _parse_when, day_bounds,
+        strip_private
     )
 except ImportError:  # loaded as a top-level module (tools/)
     from store_common import (
-        ACCESS_FLUSH_SECONDS, DAY, TRUST_HIDE_BELOW, _clean_tags, _now, _parse_when, day_bounds, strip_private, valid_at
+        ACCESS_FLUSH_SECONDS, DAY, RefusedWrite, _clean_tags, _now, _parse_when, day_bounds,
+        strip_private
     )
 
 
@@ -85,20 +88,48 @@ class AuxMixin:
         notes themselves are untouched. Returns the new ids."""
         now = _now() if now is None else now
         key = "summary:" + entity
-        with self._lock, self.conn:
-            old = [r[0] for r in self.conn.execute("SELECT id FROM notes WHERE kind='summary' AND source_session=?", (key,))]
-            if old:
-                self._delete_ids(old)
-            ids = []
-            for text, srcs in items:
-                srcs = sorted({int(i) for i in srcs})
-                nid, created = self.add(f"{text.strip()} (綜合 {' '.join('#%d' % i for i in srcs)})", kind="summary",
-                                        entities=[entity], source_session=key, proof_count=max(1, len(srcs)),
-                                        tags="summary", created_at=now)
-                if created:
-                    self.conn.execute("UPDATE notes SET locked=1, consolidated_at=? WHERE id=?", (now, nid))
-                    ids.append(nid)
-        return ids
+        items = [(text, sorted({int(i) for i in srcs})) for text, srcs in items]
+        sources = {i for _, srcs in items for i in srcs}
+        with self._lock:
+            try:
+                with self.conn:
+                    if not self.conn.in_transaction:
+                        self.conn.execute("BEGIN IMMEDIATE")
+                    old = [r[0] for r in self.conn.execute(
+                        "SELECT id FROM notes WHERE kind='summary' AND source_session=?", (key,))]
+                    if sources.intersection(old) or sources.difference(self._fetch(sources)):
+                        raise RefusedWrite("summary source is no longer available")
+                    self._delete_ids(old)
+                    ids = []
+                    for text, srcs in items:
+                        nid, created = self.add(f"{text.strip()} (綜合 {' '.join('#%d' % i for i in srcs)})",
+                                                kind="summary", entities=[entity], source_session=key,
+                                                proof_count=max(1, len(srcs)), tags="summary", created_at=now,
+                                                commit=False)
+                        if created:
+                            self.conn.execute("UPDATE notes SET locked=1, consolidated_at=? WHERE id=?", (now, nid))
+                            ids.append(nid)
+                return ids
+            except Exception:
+                self._ent_cache = None
+                raise
+
+    def _add_dependent_summaries(self, deleted) -> None:
+        # Generated summaries in schema 6 record their provenance in the terminal citation.
+        citing = defaultdict(list)
+        for note_id, content in self.conn.execute(
+                "SELECT id, content FROM notes WHERE kind='summary' AND locked=1 AND source_session LIKE 'summary:%'"):
+            match = re.search(r" \(綜合 (#[1-9][0-9]{0,18}(?: #[1-9][0-9]{0,18})*)\)\Z", content)
+            if match:
+                for citation in match[1].split():
+                    citing[int(citation[1:])].append(note_id)
+        pending = list(deleted)
+        while pending:
+            for summary_id in citing.get(pending.pop(), ()):
+                if summary_id not in deleted:
+                    family = self._forget_family(summary_id)
+                    pending.extend(family.keys() - deleted.keys())
+                    deleted.update(family)
 
     def summary_targets(self, min_notes: int = 3, max_notes: int = 40, stale_only: bool = False) -> list[tuple[str, int]]:
         """[(entity, n_notes)] for entities with enough active, non-summary notes to be worth consolidating.
@@ -135,16 +166,18 @@ class AuxMixin:
                 "WHERE n.status='active' AND v.note_id IS NULL ORDER BY n.id DESC LIMIT ?", (model, limit))]
 
     def put_vectors(self, model: str, items: Iterable[tuple[int, bytes]]) -> int:
-        rows = [(i, model, sqlite3.Binary(b)) for i, b in items]
+        rows = [(model, sqlite3.Binary(b), i) for i, b in items]
         with self._lock, self.conn:
-            self.conn.executemany("INSERT OR REPLACE INTO vectors(note_id, model, vec) VALUES (?,?,?)", rows)
-        return len(rows)
+            return self.conn.executemany(
+                "INSERT OR REPLACE INTO vectors(note_id, model, vec) SELECT id, ?, ? FROM notes WHERE id=?",
+                rows).rowcount
 
     def notes_by_ids(self, ids: Iterable[int], *, kind: str | None = None, since=None, until=None,
                      scope: str | None = None, tags: str | Iterable[str] = "", now: float | None = None,
-                     include_low_trust: bool = False, as_of=None) -> list[dict]:
-        """Search-result dicts for *ids* (order kept) after the same hard filters search() applies: active, not expired,
-        kind, date window, trust, scope, tags. Used to admit vector-only hits next to the lexical ones."""
+                     include_low_trust: bool = False, as_of=None, include_history: bool = False,
+                     with_outdated_by: bool = False) -> list[dict]:
+        """Read candidate IDs in order, applying the same eligibility filters as search()."""
+        ids = list(ids)
         now = _now() if now is None else now
         s_since, s_until = _parse_when(since), _parse_when(until)
         window = None
@@ -153,29 +186,23 @@ class AuxMixin:
                       day_bounds(s_until)[1] if s_until is not None else 1e18)   # a local day is 23 or 25 h on a DST day
         want_tags = _clean_tags(tags).split()
         as_end = day_bounds(as_of)[1] if as_of not in (None, "") else None
+        keep_status = ("active", "superseded") if as_end is not None else ("active",)
         with self._lock:
             scopes = self._scopes(scope)
-            info = self._fetch(list(ids))
+            info = self._fetch(ids)
+            eligible = self._hard_filter(ids, info, now, kind, window, include_low_trust, scopes, want_tags)
+            if not include_history:
+                eligible = [i for i in eligible if info[i]["status"] in keep_status]
+            if as_end is not None:
+                valid = self._historical_ids((info[i] for i in eligible), as_end)
+                eligible = [i for i in eligible if i in valid]
+            stale = self.stale_ids(eligible) if with_outdated_by else {}
         out = []
-        for i in ids:
-            r = info.get(i)
-            if r is None or r["status"] not in (("active", "superseded") if as_end is not None else ("active",)):
-                continue
-            if as_end is not None and not valid_at(r, as_end):
-                continue
-            if r["expires_at"] is not None and r["expires_at"] <= now and not r["pinned"]:
-                continue
-            if kind and r["kind"] != kind:
-                continue
-            if window and not (window[0] <= (r["event_at"] or r["created_at"]) < window[1]):
-                continue
-            if not include_low_trust and r["trust"] < TRUST_HIDE_BELOW:
-                continue
-            if scopes is not None and r["scope"] not in scopes:
-                continue
-            if want_tags and not set(want_tags) <= set(r["tags"].split()):
-                continue
-            out.append(self._row(r) | {"score": 0.0})
+        for i in eligible:
+            note = self._row(info[i]) | {"score": 0.0}
+            if i in stale:
+                note["outdated_by"] = stale[i]
+            out.append(note)
         return out
 
     def close(self) -> None:

@@ -82,13 +82,16 @@ def connect(path: str, key: str | None = None, *, use_env: bool = True, **kwargs
     if key is None and use_env and str(path) != ":memory:":
         key = key_from_env()
     plain = None if str(path).startswith("file:") or str(path) == ":memory:" else is_plaintext_file(path)
-    if key is None:
-        if plain is False:
-            raise EncryptionError(f"{path} is encrypted (or is not a SQLite database at all): if it is encrypted, set HERMIND_DB_KEY_FILE (or HERMIND_DB_KEY) to its key")
-        return sqlite3.connect(path, **kwargs)
-    if plain is True:
+    if key is None and plain is False:
+        raise EncryptionError(f"{path} is encrypted (or is not a SQLite database at all): if it is encrypted, set HERMIND_DB_KEY_FILE (or HERMIND_DB_KEY) to its key")
+    if key is not None and plain is True:
         raise EncryptionError(f"{path} is not encrypted yet but a key is set: encrypt it first with "
                               f"tools/encrypt_db.py, or unset HERMIND_DB_KEY / HERMIND_DB_KEY_FILE")
+    if kwargs.pop("_read_only", False):
+        path = f"{Path(path).resolve().as_uri()}?mode=ro"
+        kwargs["uri"] = True
+    if key is None:
+        return sqlite3.connect(path, **kwargs)
     driver = _driver()
     conn = driver.connect(path, **kwargs)
     try:

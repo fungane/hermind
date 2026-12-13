@@ -127,6 +127,18 @@ class EntityMixin:
         self.conn.executemany("INSERT INTO entity_links(a, b, weight) VALUES (?,?,1) "
                               "ON CONFLICT(a, b) DO UPDATE SET weight=weight+1", pairs)
 
+    def _take_back_entity_links(self, entity_lists) -> None:
+        """Subtract the co-mentions contributed by removed notes and drop zero-weight links."""
+        pairs: dict[tuple[int, int], int] = defaultdict(int)
+        for ids in entity_lists:
+            ids = sorted(set(ids or ()))
+            for i, a in enumerate(ids):
+                for b in ids[i + 1:]:
+                    pairs[a, b] += 1
+        self.conn.executemany("UPDATE entity_links SET weight=weight-? WHERE a=? AND b=?",
+                              [(n, a, b) for (a, b), n in pairs.items()])
+        self.conn.executemany("DELETE FROM entity_links WHERE a=? AND b=? AND weight <= 0.000001", list(pairs))
+
     def rebuild_graph(self) -> dict:
         """Re-link every note against the final entity dictionary (entities seen late get linked to early notes)."""
         with self._lock, self.conn:

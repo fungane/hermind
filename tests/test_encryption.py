@@ -161,6 +161,39 @@ def test_backup_of_an_encrypted_database_stays_encrypted(tmp_path, Store):
     s.close()
 
 
+@pytest.mark.parametrize("supplied_key", ["synthetic-key", "wrong-key", None], ids=["matching", "wrong", "missing"])
+def test_hermes_preflight_checks_encrypted_database_before_install(tmp_path, Store, monkeypatch, supplied_key):
+    for name in ("HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP"):
+        monkeypatch.setenv(name, str(tmp_path))
+    db = tmp_path / "hermind.db"
+    _fill(Store, db, key="synthetic-key")
+    before = db.read_bytes()
+    env = dict(os.environ)
+    if supplied_key is not None:
+        env["HERMIND_DB_KEY"] = supplied_key
+
+    for flags in (["--dry-run"], []):
+        result = subprocess.run([sys.executable, str(ROOT / "hermind_cli.py"), "install-hermes",
+                                 "--hermes-home", str(tmp_path), "--json", *flags], env=env,
+                                capture_output=True, text=True, timeout=90)
+        data = json.loads(result.stdout)
+        assert db.read_bytes() == before
+        if supplied_key != "synthetic-key":
+            assert result.returncode == 1 and not data["ok"] and data["error"]
+            assert not (tmp_path / "plugins").exists() and not (tmp_path / "backups").exists()
+        else:
+            assert result.returncode == 0 and data["verify"]["opens_database_copy"]
+            assert data["verify"]["active_notes"] == 2
+            if flags:
+                assert not (tmp_path / "plugins").exists() and not (tmp_path / "backups").exists()
+            else:
+                (backup,) = (tmp_path / "backups" / "db").glob("*.db")
+                assert backup.read_bytes()[:16] != b"SQLite format 3\x00"
+                restored = Store(str(backup), key=supplied_key)
+                assert restored.conn.execute("SELECT count(*) FROM notes").fetchone()[0] == 2
+                restored.close()
+
+
 def test_import_projects_dry_run_reads_an_encrypted_database_without_creating_files(tmp_path, Store):
     db = tmp_path / "m.db"
     s = Store(str(db), key="k1")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""hermind: check, install and wire up Hermind. Standard library only; every command can answer in JSON.
+"""hermind: check, install and wire up Hermind. Every command can answer in JSON.
 
 Built so that an AI agent can set Hermind up without guessing. Every command reports facts, changes nothing unless it is
 install-hermes and import-projects (both back up first and have --dry-run), and exits 0 on success, 1 on a failed
@@ -29,12 +29,15 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent         # the hermind package (in a checkout: <checkout>/hermind)
@@ -131,7 +134,7 @@ GIT_REPO = "git+https://github.com/fungane/hermind"
 PLAIN_MAGIC = b"SQLite format 3\x00"
 
 RUNTIME_FILES = ["__init__.py", "llm.py", "pii.py", "project.py", "dbdriver.py", "vec.py", "textnorm.py", "screen.py", "embed_server.py",
-                 "import_hindsight.py", "db_backup.py", "vec_setup.py", "import_core.py", "import_readers.py", "md_notes.py", "text_blocks.py", "export_notes.py", "md_export.py", "reader_hermind_json.py", "reader_claude_code.py", "reader_exports.py", "synonyms.yaml", "plugin.yaml", "README.md"]   # plus store*.py; same list as tools/deploy.sh
+                 "import_hindsight.py", "db_backup.py", "vec_setup.py", "import_core.py", "import_readers.py", "md_notes.py", "text_blocks.py", "export_notes.py", "md_export.py", "reader_hermind_json.py", "reader_claude_code.py", "reader_exports.py", "synonyms.yaml", "plugin.yaml", "README.md"]   # plus store*.py
 
 
 def runtime_files(src: Path = ROOT) -> list[str]:
@@ -194,10 +197,9 @@ def db_state(path: Path) -> dict:
         return {**out, "state": "encrypted"}
     out["state"] = "plain"
     try:
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=3)
-        out["schema"] = con.execute("PRAGMA user_version").fetchone()[0]
-        out["notes"] = con.execute("SELECT count(*) FROM notes WHERE status='active'").fetchone()[0]
-        con.close()
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=3)) as con:
+            out["schema"] = con.execute("PRAGMA user_version").fetchone()[0]
+            out["notes"] = con.execute("SELECT count(*) FROM notes WHERE status='active'").fetchone()[0]
     except sqlite3.Error as exc:
         out["error"] = str(exc)[:120]
     return out
@@ -465,8 +467,216 @@ def resolve_home(ns) -> Path:
     return base / "profiles" / ns.profile
 
 
+def _install_db_file(home: Path) -> Path:
+    """Resolve the selected profile's Hermind database before install or rollback."""
+    config_path = home / "config.yaml"
+    unreadable = "cannot verify config.yaml; check that the profile configuration is a readable file"
+    try:
+        if not stat.S_ISREG(config_path.stat().st_mode):
+            raise OSError
+        raw = config_path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        if config_path.is_symlink():
+            raise RuntimeError(unreadable) from None
+        return default_db_file(home)
+    except (OSError, UnicodeError):
+        raise RuntimeError(unreadable) from None
+    if not raw.strip():
+        return default_db_file(home)
+
+    try:
+        import yaml
+    except ImportError:
+        raise RuntimeError("cannot verify config.yaml without PyYAML; rerun with Hermes' Python environment") from None
+
+    class ProfileLoader(yaml.SafeLoader):
+        def compose_mapping_node(self, anchor):
+            node = super().compose_mapping_node(anchor)
+            # Check explicit keys before YAML merge keys expand and apply precedence.
+            keys = [key.value for key, _ in node.value if key.tag in ("tag:yaml.org,2002:str", "tag:yaml.org,2002:merge")]
+            if len(keys) != len(set(keys)):
+                raise yaml.YAMLError("duplicate configuration key")
+            return node
+
+    try:
+        config = yaml.load(raw, Loader=ProfileLoader)
+    except (yaml.YAMLError, RecursionError, ValueError):
+        raise RuntimeError("cannot verify config.yaml; check for invalid YAML or duplicate keys") from None
+    if config is None:
+        return default_db_file(home)
+    invalid_section = "cannot verify config.yaml; check that the profile, plugins and Hermind settings are YAML mappings"
+    if not isinstance(config, dict):
+        raise RuntimeError(invalid_section)
+    plugins = config.get("plugins")
+    if plugins is None:
+        return default_db_file(home)
+    if not isinstance(plugins, dict):
+        raise RuntimeError(invalid_section)
+    settings = plugins.get("hermind")
+    if settings is not None and not isinstance(settings, dict):
+        raise RuntimeError(invalid_section)
+    if not settings:
+        settings = plugins.get("decision-memory")
+    if settings is not None and not isinstance(settings, dict):
+        raise RuntimeError(invalid_section)
+    path = settings.get("db_path") if settings else None
+    # The provider only uses legacy filename discovery for its exact default setting.
+    if path in (None, "", "$HERMES_HOME/hermind.db"):
+        return default_db_file(home)
+    invalid_path = "cannot verify db_path in config.yaml; use an absolute database path or $HERMES_HOME/path.db"
+    if not isinstance(path, str) or not path.isprintable():
+        raise RuntimeError(invalid_path)
+    # Validate the tokens before expanding so a literal '$' in the profile directory is preserved.
+    home_token = r"\$\{HERMES_HOME\}|\$HERMES_HOME(?!\w)"
+    if "$" in re.sub(home_token, "", path):
+        raise RuntimeError(invalid_path)
+    try:
+        db = Path(re.sub(home_token, lambda _: str(home.absolute()), path)).expanduser()
+    except RuntimeError:
+        raise RuntimeError(invalid_path) from None
+    if not db.is_absolute():
+        raise RuntimeError(invalid_path)
+
+    plugin = home / "plugins" / "hermind"
+    try:
+        inside_plugin = db.is_relative_to(plugin.absolute()) or db.resolve().is_relative_to(plugin.resolve())
+        try:
+            regular = stat.S_ISREG(db.stat().st_mode)
+        except FileNotFoundError:
+            regular = not db.is_symlink()  # allow a new database at a known location
+    except (OSError, RuntimeError):
+        regular = False
+    if not regular:
+        raise RuntimeError("cannot verify db_path in config.yaml; check that it points to a readable database file")
+    if inside_plugin:
+        raise RuntimeError("db_path in config.yaml is inside the replaceable plugin directory; use a database outside it")
+    return db
+
+
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _verify_plugin_database(db: Path, candidate: Path, work: Path) -> tuple[Path | None, dict]:
+    from db_backup import copy_snapshot
+    from store_schema import validate_database
+    import dbdriver
+
+    try:
+        if db.stat().st_size == 0:
+            return None, {}
+    except FileNotFoundError:
+        return None, {}
+    snapshot = work / "snapshot.db"
+    snapshot.touch(mode=0o600, exist_ok=False)
+    copy_snapshot(db, snapshot)
+    with closing(dbdriver.connect(str(snapshot), _read_only=True)) as reader:
+        db_version = validate_database(reader)
+        if db_version == 6:
+            # Writers omit status on insert. Explicit forget uses a NULL tombstone owner.
+            status_default, = reader.execute(
+                "SELECT dflt_value FROM pragma_table_info('notes') WHERE name='status'"
+            ).fetchone()
+            owner_required, = reader.execute(
+                """SELECT "notnull" FROM pragma_table_info('tombstones') WHERE name='note_id'"""
+            ).fetchone()
+            if status_default is None:
+                raise RuntimeError("database preflight failed: schema 6 notes.status needs a default")
+            if owner_required:
+                raise RuntimeError("database preflight failed: schema 6 tombstones.note_id must allow NULL")
+
+    # Candidate migrations and test writes run only on a disposable copy of the checked engine snapshot.
+    trial = work / "trial.db"
+    trial.touch(mode=0o600, exist_ok=False)
+    shutil.copyfile(snapshot, trial)
+    code = """
+import sys
+from contextlib import closing
+from uuid import uuid4
+sys.path.insert(0, sys.argv[1])
+from store import DecisionStore, SCHEMA_VERSION
+version = int(sys.argv[3])
+if version > SCHEMA_VERSION:
+    sys.exit(f'candidate cannot open Hermind database schema {version} (supports through {SCHEMA_VERSION})')
+with closing(DecisionStore(sys.argv[2])) as store:
+    count = store.conn.execute("SELECT count(*) FROM notes WHERE status='active'").fetchone()[0]
+    try:
+        written = []
+        # Keep the unique search term alphabetic so it only exercises lexical retrieval.
+        letters = str.maketrans('0123456789abcdef', 'abcdefghijklmnop')
+        for _ in range(2):
+            query = 'hermindpreflight' + uuid4().hex.translate(letters)
+            content = f'Hermind preflight sample {query}'
+            note_id, created = store.add(content, kind='tech')
+            if not created:
+                raise RuntimeError('expected a new note')
+            written.append((note_id, content, query))
+        for note_id, content, query in written:
+            note = store.get(note_id)
+            if note is None or note['content'] != content or note['kind'] != 'tech':
+                raise RuntimeError('test note did not round-trip')
+            if not any(hit['id'] == note_id for hit in store.search(query, limit=3)):
+                raise RuntimeError('test note was not searchable')
+            if SCHEMA_VERSION >= 6:
+                if not store.forget(note_id) or store.get(note_id) is not None:
+                    raise RuntimeError('test note was not removed')
+                if any(hit['id'] == note_id for hit in store.search(query, limit=3)):
+                    raise RuntimeError('forgotten test note was still searchable')
+                if not store.is_forgotten(content):
+                    raise RuntimeError('forgotten test note was not tombstoned')
+    except Exception:
+        # Database errors can include private schema or data values.
+        sys.exit('candidate failed to write, search or forget test notes')
+    print(count)
+"""
+    r = subprocess.run([sys.executable, "-B", "-c", code, str(candidate.resolve()), str(trial), str(db_version)],
+                       cwd=work, capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        detail = (r.stderr.strip().splitlines() or ["candidate process failed"])[-1]
+        raise RuntimeError(f"database preflight failed: {detail[:300]}")
+    return snapshot, {"opens_database_copy": True, "active_notes": int(r.stdout.strip().splitlines()[-1])}
+
+
+def _unused_plugin_path(path: Path) -> Path:
+    candidate = path
+    n = 1
+    while candidate.exists() or candidate.is_symlink():
+        candidate = path.with_name(f"{path.name}-{n}")
+        n += 1
+    return candidate
+
+
+def _stage_plugin(plugin: Path, stage: Path, files: list[str]) -> None:
+    if plugin.exists():
+        shutil.copytree(plugin, stage, symlinks=True)
+    tools = stage / "tools"
+    if tools.is_symlink():
+        raise OSError("installed plugin's tools directory is a symbolic link")
+    tools.mkdir(parents=True, exist_ok=True)
+    sources = {f: runtime_source(f) for f in files}
+    sources.update({f"tools/{p.name}": p for p in sorted((ROOT / "tools").iterdir()) if p.suffix in (".py", ".sh")})
+    for f, source in sources.items():
+        target = stage / f
+        if target.is_symlink():
+            target.unlink()
+        shutil.copy2(source, target)
+        if sha(source) != sha(target):
+            raise OSError(f"copy verification failed for {f}")
+    for f in ("__init__.py", "store.py", "pii.py", "dbdriver.py"):
+        ast.parse((stage / f).read_text(encoding="utf-8"), filename=f)
+
+
+def _replace_plugin(plugin: Path, stage: Path, aside: Path) -> bool:
+    had_plugin = plugin.exists() or plugin.is_symlink()
+    if had_plugin:
+        plugin.rename(aside)
+    try:
+        stage.rename(plugin)
+    except OSError:
+        if had_plugin:
+            aside.rename(plugin)
+        raise
+    return had_plugin
 
 
 def install_hermes(ns) -> dict:
@@ -495,75 +705,57 @@ def install_hermes(ns) -> dict:
     if missing:
         res["error"] = "checkout is incomplete, missing: " + ", ".join(missing)
         return res
+    from db_backup import BackupError, archive_database
+
     stamp = time.strftime("%Y%m%d-%H%M%S")
     backups = home / "backups"
-    plugin_backup = backups / f"hermind-plugin-{res['from_version'] or 'none'}-{stamp}"
-    db = default_db_file(home)
-    state = db_state(db)
-    res["db"] = state
-    steps.append(f"back up {plugin} -> {plugin_backup}" if plugin.exists() else "no plugin installed yet: nothing to back up")
-    steps.append(f"back up database ({state['state']}) with tools/backup.py -> {backups / 'db'}" if state["state"] in ("plain", "encrypted")
-                 else f"database is {state['state']}: no database backup needed")
-    steps.append(f"copy {len(files)} runtime files and tools/ into {plugin}")
-    steps.append("verify: checksums equal to the source, syntax check, open a COPY of the database and search it")
-    if ns.dry_run:
-        res["ok"] = True
-        res["next"] = ["re-run without --dry-run to apply"]
+    plugin_backup = _unused_plugin_path(backups / f"hermind-plugin-{res['from_version'] or 'none'}-{stamp}")
+    try:
+        db = _install_db_file(home)
+        state = res["db"] = db_state(db)
+        steps.append("verify: add, search and forget test notes on a database copy with the candidate plugin")
+        steps.append(f"back up {plugin} -> {plugin_backup}" if plugin.exists() else "no plugin installed yet: nothing to back up")
+        steps.append(f"back up database ({state['state']}) -> {backups / 'db'}" if state["state"] in ("plain", "encrypted")
+                     else f"database is {state['state']}: no database backup needed")
+        steps.append(f"copy {len(files)} runtime files and tools/ into {plugin} and verify checksums and syntax")
+        with tempfile.TemporaryDirectory(prefix="hermind-verify-") as verify_dir:
+            snapshot, verify = _verify_plugin_database(db, ROOT, Path(verify_dir))
+            if verify:
+                res["verify"] = verify
+            if ns.dry_run:
+                res.update(ok=True, next=["re-run without --dry-run to apply"])
+                return res
+            parent = plugin.parent if plugin.parent.is_dir() else home
+            with tempfile.TemporaryDirectory(prefix=".hermind-install-", dir=parent) as pending:
+                stage = Path(pending) / "plugin"
+                _stage_plugin(plugin, stage, files)
+                if snapshot is not None:
+                    res["db_backup"] = archive_database(db, backups / "db", 7, stamp=stamp[:-2], snapshot=snapshot)
+                if plugin.exists():
+                    backups.mkdir(parents=True, exist_ok=True)
+                    with tempfile.TemporaryDirectory(prefix=".hermind-plugin-", dir=backups) as backup_dir:
+                        copy = Path(backup_dir) / "plugin"
+                        shutil.copytree(plugin, copy, symlinks=True)
+                        copy.rename(plugin_backup)
+                    res["plugin_backup"] = str(plugin_backup)
+                plugin.parent.mkdir(parents=True, exist_ok=True)
+                _replace_plugin(plugin, stage, Path(pending) / "previous")
+    except (BackupError, OSError, RuntimeError, sqlite3.Error, SyntaxError, subprocess.SubprocessError) as exc:
+        res["error"] = str(exc)
         return res
-    if plugin.exists():
-        backups.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(plugin, plugin_backup)
-        res["plugin_backup"] = str(plugin_backup)
-    if state["state"] in ("plain", "encrypted"):
-        r = subprocess.run([sys.executable, str(ROOT / "tools" / "backup.py"), "--dest", str(backups / "db"), str(db)],
-                           capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(ROOT)})
-        if r.returncode != 0:
-            res["error"] = "database backup failed, nothing was changed: " + (r.stdout + r.stderr).strip()[:300]
-            return res
-        res["db_backup"] = r.stdout.strip().splitlines()[-1][:300]
-    (plugin / "tools").mkdir(parents=True, exist_ok=True)
-    for f in files:
-        shutil.copy2(runtime_source(f), plugin / f)
-    for p in sorted((ROOT / "tools").iterdir()):
-        if p.suffix in (".py", ".sh"):
-            shutil.copy2(p, plugin / "tools" / p.name)
-    bad = [f for f in files if sha(runtime_source(f)) != sha(plugin / f)]
-    for f in ("__init__.py", "store.py", "pii.py", "dbdriver.py"):
-        try:
-            ast.parse((plugin / f).read_text(encoding="utf-8"))
-        except SyntaxError as exc:
-            bad.append(f"{f}: {exc}")
-    verify = {"files_identical": not bad}
-    if bad:
-        verify["mismatch"] = bad
-    if state["state"] in ("plain", "encrypted"):
-        work = Path(tempfile.mkdtemp(prefix="hermind-verify-"))
-        try:
-            copy = work / "hermind.db"
-            shutil.copy2(db, copy)
-            code = ("import sys; sys.path.insert(0, sys.argv[1]); from store import DecisionStore; s = DecisionStore(sys.argv[2]); "
-                    "n = s.conn.execute(\"SELECT count(*) FROM notes WHERE status='active'\").fetchone()[0]; "
-                    "s.search('test', limit=3); print(n)")
-            r = subprocess.run([sys.executable, "-c", code, str(plugin), str(copy)], capture_output=True, text=True, timeout=120)
-            verify["opens_database_copy"] = r.returncode == 0
-            if r.returncode == 0:
-                verify["active_notes"] = int(r.stdout.strip().splitlines()[-1])
-            else:
-                verify["error"] = (r.stderr.strip().splitlines() or ["?"])[-1][:300]
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-    res["verify"] = verify
-    res["ok"] = verify["files_identical"] and verify.get("opens_database_copy", True)
-    res["next"] = [
+    verify["files_identical"] = True
+    res.update(ok=True, verify=verify, next=[
         "restart the Hermes gateway and the desktop app so the new code loads (this command does not restart anything)",
         "if this profile does not use Hermind yet: hermes config set memory.provider hermind",
         "after the restart, check the log for \"Memory provider 'hermind' activated\"",
-    ]
+    ])
     if res.get("plugin_backup"):
-        res["rollback"] = f"python3 hermind_cli.py install-hermes --rollback {plugin_backup}" + (
-            f" --profile {ns.profile}" if ns.profile not in (None, "default") else "") + (f" --hermes-home {ns.hermes_home}" if ns.hermes_home else "")
-    if not res["ok"]:
-        res["error"] = "verification failed; the previous plugin is in plugin_backup (use the rollback command)"
+        rollback = ["python3", "hermind_cli.py", "install-hermes", "--rollback", str(plugin_backup)]
+        if ns.profile not in (None, "default"):
+            rollback.extend(["--profile", ns.profile])
+        if ns.hermes_home:
+            rollback.extend(["--hermes-home", ns.hermes_home])
+        res["rollback"] = shlex.join(rollback)
     return res
 
 
@@ -578,15 +770,28 @@ def rollback_hermes(ns) -> dict:
     if choice is None or not (choice / "plugin.yaml").exists():
         res["error"] = "no plugin backup found (looked in " + str(home / "backups") + ")"
         return res
-    aside = plugin.with_name(f"hermind.replaced-{time.strftime('%Y%m%d-%H%M%S')}")
-    n = 1
-    while aside.exists():                         # two rollbacks within one second
-        aside = plugin.with_name(f"hermind.replaced-{time.strftime('%Y%m%d-%H%M%S')}-{n}")
-        n += 1
-    if plugin.exists():
-        plugin.rename(aside)
-        res["replaced_kept_at"] = str(aside)
-    shutil.copytree(choice, plugin)
+    from db_backup import BackupError
+
+    try:
+        db = _install_db_file(home)
+        with tempfile.TemporaryDirectory(prefix="hermind-verify-") as verify_dir:
+            _, verify = _verify_plugin_database(db, choice, Path(verify_dir))
+        if verify:
+            res["verify"] = verify
+        if ns.dry_run:
+            res.update(ok=True, dry_run=True, restored_from=str(choice), restored_version=plugin_version(choice))
+            return res
+        aside = _unused_plugin_path(plugin.with_name(f"hermind.replaced-{time.strftime('%Y%m%d-%H%M%S')}"))
+        parent = plugin.parent if plugin.parent.is_dir() else home
+        with tempfile.TemporaryDirectory(prefix=".hermind-install-", dir=parent) as pending:
+            stage = Path(pending) / "plugin"
+            shutil.copytree(choice, stage, symlinks=True)
+            plugin.parent.mkdir(parents=True, exist_ok=True)
+            if _replace_plugin(plugin, stage, aside):
+                res["replaced_kept_at"] = str(aside)
+    except (BackupError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        res["error"] = str(exc)
+        return res
     res.update(ok=True, restored_from=str(choice), restored_version=plugin_version(plugin),
                next=["restart the Hermes gateway and the desktop app"])
     return res
@@ -1945,6 +2150,8 @@ def _main(argv=None) -> int:
         emit(d, ns.json, selftest_text)
         return 0 if d["ok"] else 1
     if ns.cmd == "install-hermes":
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
         d = rollback_hermes(ns) if ns.rollback else install_hermes(ns)
         emit(d, ns.json, install_text if not ns.rollback else lambda x: json.dumps(x, ensure_ascii=False, indent=2))
         return 0 if d["ok"] else (2 if d.get("error", "").startswith(("this is not", "/", "checkout")) else 1)

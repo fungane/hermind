@@ -885,19 +885,6 @@ def plan_revert(view, batch_id: str) -> dict:
     return {"remove": remove, "keep": keep, "gone": gone}
 
 
-def _take_back_links(conn, entity_lists) -> None:
-    """Take off the entity_links weight that the removed notes added when they were written: one for every pair of the
-    entities a note was linked to (recorded at apply time). A link whose weight falls to nothing is removed."""
-    pairs: dict[tuple[int, int], int] = {}
-    for ids in entity_lists:
-        ids = sorted(set(ids or ()))
-        for i, a in enumerate(ids):
-            for b in ids[i + 1:]:
-                pairs[(a, b)] = pairs.get((a, b), 0) + 1
-    conn.executemany("UPDATE entity_links SET weight=weight-? WHERE a=? AND b=?", [(n, a, b) for (a, b), n in pairs.items()])
-    conn.executemany("DELETE FROM entity_links WHERE a=? AND b=? AND weight <= 0.000001", list(pairs))
-
-
 def _remove_unused_entities(conn, batch_id: str) -> int:
     """Remove the entities the batch created once no note uses them and nobody has given them an alias since (their
     aliases are still what they were at creation, i.e. only the synonym table's); returns how many went."""
@@ -937,7 +924,7 @@ def apply_revert(db: Path | str, batch_id: str, *, backup: bool = True, key: str
             part = ids[lo:lo + max(1, chunk)]
             with store._lock, store.conn:
                 store._delete_ids(part)
-                _take_back_links(store.conn, [recorded.get(i) for i in part])
+                store._take_back_entity_links(recorded.get(i) for i in part)
                 store.conn.executemany("UPDATE import_batch_notes SET removed_at=? WHERE batch_id=? AND note_id=?",
                                        [(t, batch_id, i) for i in part])
         with store._lock, store.conn:

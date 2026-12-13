@@ -13,7 +13,7 @@ try:
     from .store_common import (
         B, BOOST_DIVISOR, DAY, EXPANSION_WEIGHT, FIELD_GEN, FIELD_LEARNED, FIELD_WEIGHT, K1,
         COMMON_FALLBACK_POSTINGS, KIND_WEIGHT, MAX_DF_FRACTION, MAX_MULTI_QUERIES, PENDING_WEIGHT, RECENCY_HALF_LIFE_DAYS, RE_CJK_CHAR,
-        SOURCE_ARMS, STALE_PENALTY, FB_MAX_EFFECT, open_rate_factor, TRUST_DEFAULT, TRUST_HIDE_BELOW, _clean_scope, _clean_tags, _clip, day_bounds, valid_at,
+        SOURCE_ARMS, STALE_PENALTY, FB_MAX_EFFECT, open_rate_factor, TRUST_DEFAULT, TRUST_HIDE_BELOW, _clean_scope, _clean_tags, _clip, day_bounds,
         _now, _parse_when, _set_sim, hotness, numbers, query_time_window, sim_features, token_weight,
         tokenize, query_token_weights, query_term_factor
     )
@@ -22,7 +22,7 @@ except ImportError:  # loaded as a top-level module (tools/)
     from store_common import (
         B, BOOST_DIVISOR, DAY, EXPANSION_WEIGHT, FIELD_GEN, FIELD_LEARNED, FIELD_WEIGHT, K1,
         COMMON_FALLBACK_POSTINGS, KIND_WEIGHT, MAX_DF_FRACTION, MAX_MULTI_QUERIES, PENDING_WEIGHT, RECENCY_HALF_LIFE_DAYS, RE_CJK_CHAR,
-        SOURCE_ARMS, STALE_PENALTY, FB_MAX_EFFECT, open_rate_factor, TRUST_DEFAULT, TRUST_HIDE_BELOW, _clean_scope, _clean_tags, _clip, day_bounds, valid_at,
+        SOURCE_ARMS, STALE_PENALTY, FB_MAX_EFFECT, open_rate_factor, TRUST_DEFAULT, TRUST_HIDE_BELOW, _clean_scope, _clean_tags, _clip, day_bounds,
         _now, _parse_when, _set_sim, hotness, numbers, query_time_window, sim_features, token_weight,
         tokenize, query_token_weights, query_term_factor
     )
@@ -288,14 +288,12 @@ class SearchMixin:
                 temporal[r[0]] = 1.0 / (1.0 + abs(r[1] - mid) / DAY)
         return temporal
 
-    def _hard_filter(self, cand, info, now, as_end, kind, window, include_low_trust, scopes, want_tags) -> list[int]:
-        """Candidates that pass status, validity-date, expiry, kind, window, trust, scope and tag filters."""
+    def _hard_filter(self, cand, info, now, kind, window, include_low_trust, scopes, want_tags) -> list[int]:
+        """Candidates that pass status, expiry, kind, window, trust, scope and tag filters."""
         ok = []
         for i in cand:
             r = info.get(i)
             if r is None or r["status"] == "rejected":
-                continue
-            if as_end is not None and not valid_at(r, as_end):
                 continue
             if r["expires_at"] is not None and r["expires_at"] <= now and not r["pinned"]:
                 continue
@@ -375,8 +373,8 @@ class SearchMixin:
         rare_fallback=False: a query made only of very common words returns no lexical matches instead of scoring the rarest of them.
         scope: the store's scope by default (plus 'shared'); "*" = all scopes. tags: notes carrying all of them.
         as_of ('YYYY-MM-DD'): the notes that were valid on that day - valid_from <= day and (valid_to is NULL or
-        day < valid_to), valid_from falling back to the creation time - including superseded versions that were
-        current then (merged duplicates still fold into their canonical note).
+        day < valid_to), valid_from falling back to the creation time. Edit history selects the wording current
+        that day, including for superseded notes. Merged duplicates still fold into their canonical note.
         project: the current project (project.py), passed by the automatic recall only. Notes of another project that are
         of a listed kind (project_penalty_kinds), not pinned and not used or confirmed are multiplied by project_penalty
         in the rescoring, so they leave the top *limit* before the cut; see _rescore for the floor. None (the default,
@@ -452,8 +450,8 @@ class SearchMixin:
                 cand = {i for i in set(bm) | set(ent_score) | set(graph_score) | set(temporal)
                         if i in info and info[i]["status"] in keep_status}
             # hard filters
-            ok = self._hard_filter(cand, info, now, as_end, kind, window, include_low_trust, scopes, want_tags)
-            cand = set(ok)
+            ok = self._hard_filter(cand, info, now, kind, window, include_low_trust, scopes, want_tags)
+            cand = set(ok) if as_end is None else self._historical_ids((info[i] for i in ok), as_end)
             # per-arm cap before fusion: one over-expanding arm cannot crowd the others out of the candidate pool
             cap = int(W.get("cap_per_source") or 0)
             if cap > 0:

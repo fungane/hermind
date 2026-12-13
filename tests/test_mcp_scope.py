@@ -79,6 +79,40 @@ def test_get_and_writes_by_id_cannot_cross_scopes(mcp_spawn, three_scopes):
     assert con.execute("SELECT content FROM notes WHERE id=?", (bob_id,)).fetchone()[0].startswith("Falcon bob-only")
 
 
+@pytest.mark.parametrize("relation", ["merged", "superseded"])
+def test_forget_refuses_mixed_scope_cascades(store, mcp_spawn, relation):
+    hidden = store.add("The ceramics shelf uses gray labels.", "state", scope="other")[0]
+    shared = store.add("The ceramics shelf uses blue labels.", "state", scope="shared")[0]
+    target = store.add("The ceramics shelf uses green labels.", "state")[0]
+    assert store.fold_notes(hidden, shared, relation)
+    assert store.fold_notes(shared, target, "merged")
+    before = store.list(include_hidden=True)
+
+    client = mcp_spawn("--db", store.db_path, "--write", "--tools", "forget")
+    result, error = client.call_json("memory_forget", id=target)
+    assert error and "scope" in result["error"]
+    assert store.list(include_hidden=True) == before
+    assert all(not store.is_forgotten(note["content"]) for note in before)
+
+    admin = mcp_spawn("--db", store.db_path, "--scope", "*", "--write", "--tools", "forget", name="all")
+    assert admin.call_json("memory_forget", id=target) == ({"id": target, "deleted": True}, False)
+    assert store.get(shared) is None and store.get(target) is None
+    if relation == "merged":
+        assert store.get(hidden) is None
+    else:
+        assert store.get(hidden)["status"] == "active"
+
+
+def test_first_forget_leaves_unrelated_expired_notes_alone(store, mcp_spawn):
+    other = store.add("The draft signs are printed on kraft paper.", "chat", scope="other", created_at=1)[0]
+    target = store.add("The gallery opens at noon.", "decision")[0]
+    assert store.get(other)["expires_at"] < store.get(target)["created_at"]
+
+    client = mcp_spawn("--db", store.db_path, "--write", "--tools", "forget")
+    assert client.call_json("memory_forget", id=target) == ({"id": target, "deleted": True}, False)
+    assert store.get(other) is not None
+
+
 def test_writes_go_to_the_configured_scope(mcp_spawn, three_scopes):
     import sqlite3
     c = mcp_spawn("--db", three_scopes, "--scope", "alice", "--write")

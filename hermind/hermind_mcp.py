@@ -24,7 +24,7 @@ import re
 import sys
 from pathlib import Path
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 SERVER_NAME = "hermind"
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")   # first = preferred / answered to unknown versions
 DEFAULT_DB = "~/.hermind/memory.db"
@@ -340,8 +340,7 @@ class HermindMCP:
         return self._store._scopes(None)                     # None = all scopes
 
     def _note_visible(self, nid) -> bool:
-        """False for a note that exists but lives in a scope this server does not see (get/update/forget by id are
-        unscoped in the plugin; here a hidden note looks like a missing one)."""
+        """Check MCP tool arguments for IDs that belong to a hidden scope."""
         sc = self._visible_scopes()
         if sc is None:
             return True
@@ -499,12 +498,12 @@ class HermindMCP:
         self.open()
         if name == "memory_list":
             args["limit"] = max(1, min(int(args.get("limit") or 20), LIST_MAX))
-        for key in ("id",):
-            if key in args and not self._note_visible(args[key]):
-                return json.dumps({"error": f"no note #{args[key]}. Do not guess ids; find it with memory_search first."})
+        if name != "memory_get" and "id" in args and not self._note_visible(args["id"]):
+            return json.dumps({"error": f"no note #{args['id']}. Do not guess ids; find it with memory_search first."})
         if name == "memory_review" and args.get("ids") is not None:
             args["ids"] = [i for i in args["ids"] if self._note_visible(i)]
-        if name in WRITE_TOOLS and not self._maintained:     # what the plugin does at session start, once, lazily
+        # A targeted forget must leave unrelated notes alone, including expired ones.
+        if name in WRITE_TOOLS and name != "memory_forget" and not self._maintained:
             self._maintained = True
             try:
                 self._store.maintenance(consolidate=True)

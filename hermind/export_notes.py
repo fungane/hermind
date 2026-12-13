@@ -10,7 +10,6 @@ Standard library only; lives in the repository root so the wheel ships it.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import time
@@ -92,18 +91,10 @@ def to_json(records: list[dict]) -> str:
 def write_private_file(path: str, text: str, *, force: bool = False) -> Path:
     """Write *text* to *path* with mode 600. An existing file is never overwritten unless *force*."""
     dest = Path(os.path.expanduser(path))
-    flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if force else os.O_EXCL)
     try:
-        fd = os.open(dest, flags, 0o600)
+        md_export._private_write(dest, text if text.endswith("\n") else text + "\n", force=force)
     except FileExistsError:
         raise ExportError(f"{dest} already exists: choose another file name or pass --force to overwrite it") from None
-    with contextlib.ExitStack() as stack:
-        try:
-            os.fchmod(fd, 0o600)                        # a file that --force overwrites may have had another mode
-        except (AttributeError, OSError):
-            pass                                        # Windows has no POSIX modes
-        f = stack.enter_context(os.fdopen(fd, "w", encoding="utf-8"))
-        f.write(text if text.endswith("\n") else text + "\n")
     return dest
 
 

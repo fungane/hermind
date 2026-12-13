@@ -527,31 +527,32 @@ class HermindProvider(MemoryProvider):
                 if hits is None:
                     break
                 lists.append([i for i, _ in hits])
-            if len(lists) == 1:
-                return notes
-            extra = [i for L in lists[1:] for i in L if i not in by]
-            if extra:
-                keep = {k: filters[k] for k in ("kind", "since", "until", "tags", "as_of") if k in filters}
-                for n in self._store.notes_by_ids(list(dict.fromkeys(extra)), **keep):
-                    by[n["id"]] = n
-            score: dict = {}
-            for L in lists:
-                for rank, i in enumerate(L):
-                    if i in by:
-                        score[i] = score.get(i, 0.0) + 1.0 / (60 + rank + 1)
-            for i in score:   # the review queue's down-weight must also hold for vector-only hits
-                if by[i].get("review") == "pending":
-                    score[i] *= PENDING_WEIGHT
-            if project and self._store.project_rule(project) is not None:
-                multiplier = dict(combined or {})
-                missing = [i for i in score if i not in multiplier]
-                if missing:
-                    multiplier.update(self._store.project_combined(missing))
-                for i, f in self._store.project_factors(list(score), project, multiplier).items():
-                    score[i] *= f
-            return [by[i] for i, _ in sorted(score.items(), key=lambda x: -x[1])]
+            if len(lists) > 1:
+                extra = [i for L in lists[1:] for i in L if i not in by]
+                if extra:
+                    keep = {k: filters[k] for k in ("kind", "since", "until", "tags", "as_of") if k in filters}
+                    for n in self._store.notes_by_ids(list(dict.fromkeys(extra)), **keep):
+                        by[n["id"]] = n
+                score: dict = {}
+                for L in lists:
+                    for rank, i in enumerate(L):
+                        if i in by:
+                            score[i] = score.get(i, 0.0) + 1.0 / (60 + rank + 1)
+                for i in score:   # the review queue's down-weight must also hold for vector-only hits
+                    if by[i].get("review") == "pending":
+                        score[i] *= PENDING_WEIGHT
+                if project and self._store.project_rule(project) is not None:
+                    multiplier = dict(combined or {})
+                    missing = [i for i in score if i not in multiplier]
+                    if missing:
+                        multiplier.update(self._store.project_combined(missing))
+                    for i, f in self._store.project_factors(list(score), project, multiplier).items():
+                        score[i] *= f
+                notes = [by[i] for i, _ in sorted(score.items(), key=lambda x: -x[1])]
         except Exception:
-            return notes
+            pass  # keep lexical results if the vector worker fails
+        # The worker can outlive a note read by the lexical search, including on timeout.
+        return self._store._drop_deleted_notes(notes)
 
     def _scope(self, hermes_home: str, kwargs: dict) -> str:
         """config scope with {profile} (HERMES_HOME directory name / agent_identity) and {platform} filled in."""
@@ -830,44 +831,32 @@ class HermindProvider(MemoryProvider):
                 continue
             kind = f["kind"] if f["kind"] in KINDS and f["kind"] not in ("summary", "news") else "chat"
             try:
-                if self._merge_into_twin(f["text"], " ".join(f["aliases"])):
+                refreshed = self._merge_into_twin(f["text"], " ".join(f["aliases"]))
+                if refreshed:
                     continue
                 with self._lock:
                     if self._store is not None:
+                        # If the selected twin was ineligible, exact dedup must leave it alone too.
                         self._store.add(f["text"], kind=kind, keywords=" ".join(f["aliases"]), source_session=sid,
                                         dedup_threshold=float(self._config.get("dedup_threshold", 0.85)),
-                                        review=review, project=self._project)
+                                        review=review, project=self._project, touch_existing=refreshed is None)
             except (RefusedWrite, ValueError):
                 continue
         self._bg_index()
 
-    def _merge_into_twin(self, text: str, aliases: str) -> bool:
-        """An extracted fact that restates an existing note (same wording to >= extract_merge_similarity) refreshes
-        that note instead of adding a near-copy: the newer text replaces it (the old text stays in its history) unless
-        the new one is much shorter, and proof_count goes up. Pinned and consolidated (locked) notes are never
-        rewritten. True when merged."""
+    def _merge_into_twin(self, text: str, aliases: str) -> bool | None:
+        """Return True for a refresh, False for an ineligible twin, or None if no twin was selected."""
         threshold = float(self._config.get("extract_merge_similarity", 0.5) or 0)
         if threshold <= 0:
-            return False
+            return None
         with self._lock:
             if self._store is None:
-                return False
+                return None
             sim = [x for x in self._store.write_check(text)["similar"] if x["similarity"] >= threshold]
             if not sim:
-                return False
+                return None
             twin = max(sim, key=lambda x: x["similarity"])
-            row = self._store.conn.execute("SELECT content, keywords, pinned, locked FROM notes WHERE id=?",
-                                           (twin["id"],)).fetchone()
-            if row is None or row["pinned"] or row["locked"]:
-                return False
-            merged_kw = " ".join(dict.fromkeys((row["keywords"] + " " + aliases).split()))
-            if len(text) >= 0.8 * len(row["content"]):
-                self._store.update(twin["id"], text, merged_kw)
-            else:
-                self._store.update_keywords(twin["id"], merged_kw)
-            with self._store.conn:
-                self._store.conn.execute("UPDATE notes SET proof_count=proof_count+1 WHERE id=?", (twin["id"],))
-            return True
+            return self._store._refresh_extracted_twin(twin["id"], text, aliases)
 
     def sync_turn(self, user_content: str, assistant_content: str, *, session_id: str = "", messages=None,
                   turn_author: dict | None = None) -> None:
@@ -948,6 +937,12 @@ class HermindProvider(MemoryProvider):
                         saved.append(nid)
                 except (RefusedWrite, ValueError):
                     continue
+        # The compression hint can be emitted even with capture disabled, so check independently of add().
+        with self._lock:
+            if self._store is not None:
+                found = [t for t in found if not self._store.is_forgotten(strip_private(t)[0])]
+        if not found:
+            return ""
         lines = "\n".join(f"- {_short(t, 160)}" for t in found)
         return f"Decisions/facts noted before compression (hermind saved {len(saved)}):\n{lines}"
 
@@ -1094,7 +1089,9 @@ class HermindProvider(MemoryProvider):
         if self._vec is not None and self._vec.available():
             notes = self._vector_fuse([query] + extra[:2], notes, limit, filters)
         if rr and len(notes) > 1:
-            notes = self._apply_rerank(rr, query, notes[:rr.rerank_candidates], limit)
+            ranked = self._apply_rerank(rr, query, notes[:rr.rerank_candidates], limit)
+            # The reranker may outlive edits or deletes, even when it falls back to lexical order.
+            notes = self._store.notes_by_ids([n["id"] for n in ranked], with_outdated_by=True, **filters)
         notes = notes[:limit]
         self._remember_search([query] + extra[:3], notes)
         self._track_shown([n["id"] for n in notes])
@@ -1211,16 +1208,25 @@ class HermindProvider(MemoryProvider):
         except Exception as exc:  # never let learning break a tool call
             logger.debug("hermind learning failed: %s", exc)
 
+    @staticmethod
+    def _note_visible(note: dict | None, scopes: list[str] | None) -> bool:
+        return note is not None and (scopes is None or note["scope"] in scopes)
+
     def _get(self, a: dict) -> str:
         nid = _int_arg(a["id"], "id")
+        scopes = self._store._scopes(None)
         note = self._store.get(nid)
-        if note is None:
+        if not self._note_visible(note, scopes):
             return tool_error(f"no note #{nid}. Do not guess ids; find it with memory_search first.")
         self._learn_from_use(nid)
         self._track_opened(nid)
         self._store.log_event("get", source="tool", note_id=nid, search_id=self._listing_for(nid))
         out = _public(note)
-        hist = self._store.history(nid)
+        canonical_id = out.get("canonical_id")
+        if scopes is not None and canonical_id is not None:
+            if not self._note_visible(self._store.get(canonical_id), scopes):
+                out.pop("canonical_id")
+        hist = [row for row in self._store.history(nid) if self._note_visible(row, scopes)]
         if hist:
             out["history"] = [{"id": h["id"], "rel": h["rel"], "date": _note_date(h), "content": h["content"],
                                **({"valid_to": _date(h["valid_to"])} if h.get("valid_to") is not None else {})}
@@ -1279,14 +1285,17 @@ class HermindProvider(MemoryProvider):
         if kw is not None:
             kw = str(" ".join(kw) if isinstance(kw, (list, tuple)) else kw)
             kw = kw.replace(",", " ").replace("，", " ").replace("、", " ")
-        before = self._store.get(nid) if self._config.get("remember_review") else None
-        hold = self._hold_reason(content, kw or "", False) if before else ""
-        if before and not hold and before.get("pinned") and self._config.get("remember_review") == "auto":
-            hold = "it changes a pinned note"
-        updated = self._store.update(nid, content, kw)
-        res = {"id": nid, "updated": updated}
-        if updated and hold:           # the old text stays in the note's history; the new text waits for the maintainer
-            self._store.mark_pending(nid)
+
+        def hold_reason(pinned: bool) -> str:
+            hold = self._hold_reason(content, kw or "", False)
+            if not hold and pinned and self._config.get("remember_review") == "auto":
+                return "it changes a pinned note"
+            return hold
+
+        edited_id, hold = self._store._update_note(nid, content, kw, hold_reason=hold_reason,
+                                                  scopes=self._store._scopes(None))
+        res = {"id": nid if edited_id is None else edited_id, "updated": edited_id is not None}
+        if hold:
             res["review"] = "held for the maintainer to confirm" + (f" ({hold})" if hold != "all" else "")
         return json.dumps(res)
 
@@ -1306,6 +1315,9 @@ class HermindProvider(MemoryProvider):
 
     def _feedback(self, a: dict) -> str:
         nid = _int_arg(a["id"], "id")
+        scopes = self._store._scopes(None)
+        if scopes is not None and not self._note_visible(self._store.get(nid), scopes):
+            return tool_error(f"no note #{nid}")
         trust = self._store.feedback(nid, _truthy(a.get("helpful")))
         if trust is None:
             return tool_error(f"no note #{nid}")
@@ -1315,7 +1327,8 @@ class HermindProvider(MemoryProvider):
 
     def _forget(self, a: dict) -> str:
         nid = _int_arg(a["id"], "id")
-        return json.dumps({"id": nid, "deleted": self._store.forget(nid)})
+        deleted = self._store._forget_scoped(nid, scopes=self._store._scopes(None))
+        return json.dumps({"id": nid, "deleted": deleted})
 
     def _review(self, a: dict) -> str:
         action = str(a.get("action") or "list").lower()

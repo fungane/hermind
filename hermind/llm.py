@@ -24,7 +24,7 @@ except ImportError:  # top-level module load
 
 # Sent as the User-Agent of every LLM request. It must equal the version in pyproject.toml, hermind/plugin.yaml and
 # hermind_mcp.__version__; tests/test_mcp_packaging.py fails when they drift (1.1.0 shipped "Hermind/1.4").
-_VERSION = "1.1.1"
+_VERSION = "1.1.2"
 USER_AGENT = f"Hermind/{_VERSION} (+https://github.com/fungane/hermind)"
 
 

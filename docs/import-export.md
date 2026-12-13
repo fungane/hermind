@@ -7,6 +7,7 @@ How to bring notes into Hermind (`hermind import`), take them out (`hermind expo
 - [Export](#export)
 - [Giving older notes a project](#giving-older-notes-a-project)
 - [Backup](#backup)
+- [Restore a database backup](#restore-a-database-backup)
 - [Uninstall](#uninstall)
 
 ## Import
@@ -228,8 +229,9 @@ is an array of objects with `id`, `content`, `kind` and `status` is recognised. 
 
 ## Export
 
-`hermind export` hands over everything in the database. It only reads: the database is opened the way `hermind search`
-opens it (an encrypted one needs its key, as everywhere) and nothing in it changes. Run it as often as you like.
+`hermind export` writes notes from the database. The export itself only reads note data. The default JSON includes note
+history, and an encrypted database requires its key. Use a database backup to carry over internal state such as forget
+digests. [What is never exported](#what-is-never-exported)
 
 ```
 hermind export [--format json|jsonl|markdown] [--out FILE_OR_FOLDER] [--force]
@@ -241,6 +243,11 @@ is never overwritten unless you add `--force`. The summary line says how many no
 `exported 4 notes to notes.json (active 3, superseded 1)`. `--db` picks the database (default `$HERMIND_DB` or
 `~/.hermind/memory.db`); `--json` prints the summary as JSON. `--scope NAME` keeps only notes written in that scope (a link
 can still point at a note of another scope).
+
+Each output file is published only after its write completes. If a write fails before publication, that destination file
+is left as it was. A Markdown export publishes files individually, so a later failure can leave earlier notes or indexes
+from that run in place. Check the command result before using the folder. Output sent to stdout can be partial if the
+stream fails.
 
 ### The three formats
 
@@ -494,21 +501,38 @@ python3 hermind/tools/backup.py --keep 14 --dest /home/you/backups DB
 ```
 
 `hermind/tools/backup.py` (`tools/backup.py` inside the installed plugin folder) copies each database while it is in use, runs
-`PRAGMA integrity_check` on the copy, makes it mode 600 and keeps the newest N copies (`--keep`, default 7) in `--dest`
-(default `~/backups/hermind`). A copy that fails the check is discarded, older backups stay and the exit code is 1. An
-encrypted database stays encrypted with the same key, so copy the key file separately
-([Encryption](privacy.md#encryption)).
+`PRAGMA integrity_check` on the copy, makes it mode 600 and keeps the newest N copies (`--keep`, default 7) **per source
+database** in `--dest` (default `~/backups/hermind`). Retention uses the resolved source path, so databases with the
+same filename in different profiles have independent archives. A move to a different path starts a new set. Older
+archives whose source cannot be identified are left in place. A failed copy is discarded before rotation and the
+command exits with status 1. An encrypted database stays encrypted with the same key. Keep a separate copy of the
+key file. [Encryption](privacy.md#encryption)
 
-Hermind makes the same kind of copy by itself before an import, a revert and a schema upgrade
-(`<db>.bak-import-...`, `<db>.bak-v<N>-...`). To restore, stop everything that uses the database and put a copy in place of
-it. A backup is the only way to move everything, tombstones and vectors included; [`hermind export`](#export) is for moving
-the notes.
+Hermind also makes checked backups before an import, a revert and a schema upgrade (`<db>.bak-import-...`,
+`<db>.bak-v<N>-...`). A database backup includes tombstones and vectors. For moving just the notes, use an export.
+[Export](#export)
 
 Run it nightly from cron (example, not installed by Hermind):
 
 ```cron
 15 3 * * *  cd ~/hermind && python3 hermind/tools/backup.py ~/.hermes/hermind.db >> ~/.hermes/logs/backup.log 2>&1
 ```
+
+## Restore a database backup
+
+1. Identify the actual database used by the profile or client, including a custom `db_path` or `--db`. Choose a backup
+   of that source. Verify the backup on a disposable copy and check that the intended Hermind version can open it.
+   For plaintext, verify with SQLite `PRAGMA integrity_check` and check `PRAGMA user_version`. For SQLCipher, use the
+   same driver and key as the backup. A version number alone does not establish compatibility.
+2. Stop Hermes, MCP clients, vector workers and any jobs or hooks that could open that database. Save a checked snapshot
+   of the current database before changing it. Keep the current file and any remaining `-wal`, `-shm` or `-journal`
+   files together in a separate recovery location. Do not pair those files with the restored database.
+3. Put a copy of the verified backup at the original path with owner-only permissions. Start the intended version
+   against that path and verify the expected notes and profile. The copy you restore reflects that backup's date. It
+   can omit later edits and forget operations.
+
+A Hermes plugin rollback leaves the current database in place. Follow these steps separately when you intend to restore
+an older data state. [Plugin rollback](setup.md#hermes-plugin)
 
 ## Uninstall
 

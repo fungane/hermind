@@ -10,7 +10,7 @@ Chinese or Cantonese. No server, no cloud account, no LLM or API key needed. Bui
 
 English · [繁體中文](README.zh-TW.md)
 
-![version](https://img.shields.io/badge/version-1.1.1-blue) ![python](https://img.shields.io/badge/python-3.10%2B-blue)
+![version](https://img.shields.io/badge/version-1.1.2-blue) ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![deps](https://img.shields.io/badge/runtime%20deps-stdlib%20only-green) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 </div>
@@ -27,47 +27,66 @@ That is real output from a fresh database with three notes and lexical search on
 the note can still miss; the optional [semantic search](docs/setup.md#semantic-search) closes most of that gap with a
 local model (one download, no API key).
 
+**In 1.1.2,** edits keep exact casing and return the ID of the current note, including when you
+edit through a visible merged ID. Historical reads use the validity dates of each version. Forgetting removes linked edit
+history and supported derived summaries from the database. The patch also improves export writes, backup retention and
+install checks. The base CLI and MCP runtime works offline with Python's standard library and uses schema 6. [Changelog](CHANGELOG.md#112)
+
 **Privacy in 1.1.1:** Hermind cleans marked private text from selected fields when importing its own JSON. Preview and apply reports explain invalid metadata without quoting its value. Existing records are not rewritten. See the [changelog](CHANGELOG.md#111) for the batch-tool and model-client fixes.
 
 ## Install
 
-**The easy way: let your agent do it.** Tell it: *"Read AGENTS.md in https://github.com/fungane/hermind and set Hermind
-up for me."* It asks you where to install, shows a dry run, backs up first and gives you a rollback command
-([AGENTS.md](AGENTS.md)).
-
-**Hermes agent** (recall before every turn, capture after every reply, review queue):
+If you need a `v1.1.2` checkout, clone the tag and enter the directory.
 
 ```bash
-git clone --branch v1.1.1 https://github.com/fungane/hermind.git ~/hermind
-cd ~/hermind
-python3 hermind_cli.py install-hermes --dry-run     # shows what it will do; add --profile NAME for another profile
-python3 hermind_cli.py install-hermes               # backs up, copies the plugin, checks the result
-hermes config set memory.provider hermind           # then restart the Hermes gateway / desktop app
+git clone --branch v1.1.2 https://github.com/fungane/hermind.git
+cd hermind
 ```
 
-**Claude Code, Cursor, Codex and other MCP clients** (needs [uv](https://docs.astral.sh/uv/)):
+Run the commands below from the checkout root. To have an agent set it up, point it to the install runbook in that
+checkout. [AGENTS.md](AGENTS.md)
+
+**Hermes agent** (automatic recall and capture, review queue)
+
+Install, dry run, and rollback require local PyYAML to verify a nonblank profile `config.yaml`. Use the Hermes Python environment.
 
 ```bash
-claude mcp add hermind -e HERMIND_MCP_WRITE=1 -- uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind-mcp
+python3 hermind_cli.py install-hermes --dry-run --json
+python3 hermind_cli.py install-hermes --json
+hermes config set memory.provider hermind          # first time only, then restart the gateway and desktop app
 ```
 
-`hermind config CLIENT --write` prints the entry for 20+ other clients ([docs/setup.md](docs/setup.md#mcp-clients)).
-Without `--write` the server is read-only: the agent can recall but not save. On its own the agent looks notes up only
-when it decides to; in Claude Code, `hermind install-hook` adds automatic recall before every prompt
-([details](docs/setup.md#automatic-recall-in-claude-code)). The server was run against Claude Code and the official MCP
-TypeScript SDK; the other entries follow each client's documentation.
+For a named profile, add `--profile NAME` to both installer commands and use `hermes -p NAME config set ...`. The
+installer checks a copy of an existing database before replacing the plugin and prints a rollback command on an
+upgrade. [Setup and rollback](docs/setup.md#hermes-plugin)
 
-**Check it, and try it without any agent:**
+**Claude Code, Cursor, Codex and other MCP clients**
 
 ```bash
-uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind selftest     # a few seconds; touches no real data
-uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind remember "Atlas uses PostgreSQL for orders" --keywords "orders database 訂單 資料庫"
-uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind search "which database for orders"
+python3 hermind_cli.py config claude-code --source checkout --json
+python3 hermind_cli.py selftest --json
 ```
 
-`@v1.1.1` pins the tested release; change the number to upgrade. Below, `hermind` stands for that whole
-`uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind` (or install the command once with
-`uv tool install git+https://github.com/fungane/hermind@v1.1.1`).
+Replace `claude-code` with your client name and apply the printed entry. Add `--write` to allow saves. The MCP server
+answers when the agent calls it. Claude Code can also run the optional [recall hook](docs/setup.md#automatic-recall-in-claude-code)
+before each prompt. Earlier checks covered Claude Code and the official MCP TypeScript SDK. The other snippets follow
+client documentation. [MCP clients](docs/setup.md#mcp-clients)
+
+Try a note in a scratch database without an agent:
+
+```bash
+python3 hermind_cli.py remember --db ./example.db "Atlas uses PostgreSQL for orders" --keywords "orders database 訂單 資料庫"
+python3 hermind_cli.py search --db ./example.db "which database for orders"
+```
+
+You can also run the CLI at `v1.1.2` with `uvx`.
+
+```bash
+uvx --from git+https://github.com/fungane/hermind@v1.1.2 hermind selftest
+```
+
+In the examples below, run `hermind` from an installed package or use `python3 hermind_cli.py` from the checkout.
+For local wheel and client setup commands, see [Setup](docs/setup.md#install).
 
 ## Your data
 
@@ -79,15 +98,17 @@ uvx --from git+https://github.com/fungane/hermind@v1.1.1 hermind search "which d
 The two routes use different files unless you point them at the same one (`hermind config CLIENT --db-from-profile NAME`).
 Each is a single SQLite file readable only by you.
 
-- **Export** everything: `hermind export --out notes.json` (also `--format jsonl` or `--format markdown --out DIR`).
+- **Export** notes and their history with `hermind export --out notes.json`. JSONL and Markdown are also available.
+  Each file is published after it finishes writing. A Markdown folder can still contain earlier files from a failed run.
 - **Import** from Markdown folders, Claude Code, ChatGPT or Claude exports, instruction files or another Hermind:
   `hermind import SOURCE` previews, `--apply` imports after a backup, `--revert` undoes it.
-- **Delete** one note with the `memory_forget` tool (the Hermes plugin has it; the MCP server offers it only with
-  `--write --tools search,get,remember,update,forget`). **Uninstall** completely:
-  [docs/import-export.md](docs/import-export.md#uninstall) lists every file Hermind can create.
-- **Upgrades** copy the database first (`memory.db.bak-v<N>-...`, the three newest are kept) and stop if the copy fails.
-
-Details: [docs/import-export.md](docs/import-export.md).
+- **Edit** with `memory_update`. Send the full replacement text, including details you want to keep. Use the returned
+  note ID for follow-up calls. `memory_get` can show edit history, and `as_of` can read the version valid on a given date.
+- **Forget** with `memory_forget` in Hermes or with MCP `--write --tools search,get,remember,update,forget`. MCP refuses
+  an operation that would affect notes outside its visible scopes. Client transcripts, earlier exports and backups may
+  still contain the text. [Privacy](docs/privacy.md#forgetting-a-note)
+- **Back up** before changing code or data. Schema upgrades keep the three newest upgrade copies. Manual archive
+  retention applies per source database, even in a shared destination. [Import, export and backup](docs/import-export.md)
 
 ### Projects
 
@@ -132,7 +153,6 @@ Measured on Linux with 5,000 short synthetic notes; your numbers will vary with 
 
 | | |
 |---|---|
-| Installed package (wheel, no dependencies) | about 240 KB |
 | MCP server after 20 searches | about 29 MB of RAM idle, about 40 MB at peak |
 | Database | about 6 MB per 5,000 short notes |
 | Optional semantic search (a separate worker that exits after 5 idle minutes) | about 180 to 960 MB of RAM while awake, depending on the model |

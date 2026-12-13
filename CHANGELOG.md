@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.1.2
+
+The base CLI and MCP runtime runs offline with the Python standard library. The database schema stays at 6. Use the
+`v1.1.2` checkout or an existing local wheel. Hermes plugin installation needs a checkout. Install, dry run, and
+rollback require local PyYAML to verify a nonblank profile `config.yaml`. Use the Hermes Python environment. [Setup](docs/setup.md#install)
+
+- Note edits save the full replacement text and commit the history, search index and review state together. An edit
+  through a visible merged ID returns the current note's ID. Case-only changes are saved and identical retries preserve
+  history and vectors. Historical reads follow version validity, including repeated edits and explicit date limits.
+- Explicit forget removes linked versions and merged copies, tracked generated summaries that cite them, and the
+  deleted notes' contribution to entity links. It preserves separate superseded facts and their own validity rules. MCP
+  and Hermes check the visible scope for edits, forget, get and feedback, including the history returned by get. Review restore cannot undo explicit forget. Late vectors, generated summaries and recall
+  or compression hints are checked against deleted sources. Old backups, exports and client transcripts can still contain the text.
+- Exports publish complete files one at a time. A Markdown folder can contain earlier completed files if a later write
+  fails. Database archives rotate per source path and retain older copies when a new snapshot fails verification.
+- Checked plugin install and rollback test the candidate code on a database snapshot before replacing live code.
+  Unsupported formats are refused. Plugin rollback retains the live database. Backup restoration is a separate operation.
+- Check that test notes are searchable and can be forgotten on the disposable database copy. A schema number alone
+  does not prove compatibility. Rotation keeps the new backup even if the clock moves back.
+- Automatic capture rechecks its target before updating it and respects a concurrent forget. Forget follows restored
+  edits that still belong to the note. After optional reranking, search rechecks visibility even on fallback.
+
+### 繁體中文
+
+CLI 和 MCP 的基本執行環境只需 Python 標準函式庫，可離線運作，資料庫結構版本維持 6。請使用 `v1.1.2` 標籤的原始碼或現有的本機 wheel 套件。
+安裝 Hermes 外掛須使用原始碼目錄。若所選設定檔的 `config.yaml` 不是空白，安裝、預覽及還原都須使用備有 PyYAML 的本機 Hermes Python 環境，以驗證該檔案。[安裝說明](docs/setup.md#install)（英文）
+
+- 編輯時須提交完整替換文字。編輯紀錄、搜尋索引及審核狀態會一併提交。經可見的已合併筆記編號編輯時，結果會傳回現行筆記編號。
+  只改英文字母大小寫也會儲存，原樣重試會保留歷史及向量。查閱歷史時會按版本的有效期選取，涵蓋連續編輯及明確設定的日期界限。
+- 明確要求忘記會移除相連的版本、合併副本、可追蹤引用來源的產生摘要，以及被刪筆記對實體關聯的貢獻。獨立的舊事實及其有效期規則會保留。
+  MCP 和 Hermes 在編輯、忘記、按編號讀取及評價時都會核對可見範圍，讀取歷史亦然。審核還原不能撤銷明確的忘記操作。
+  延後完成的向量和摘要，以及召回和壓縮提示，會檢查來源是否已刪除。
+  舊備份、匯出檔及客戶端的對話紀錄仍可能載有相關文字。
+- 匯出時逐一發佈已寫完的檔案。如其後某個 Markdown 檔案寫入失敗，資料夾仍可能保留較早完成的檔案。
+  備份按來源資料庫各自保留。若新快照驗證失敗，舊備份會保留。
+- 安裝或還原外掛前，會先用候選程式檢查資料庫快照。不支援的格式會被拒絕。還原外掛會保留現用資料庫，資料還原須另行處理。
+- 安裝檢查會在可棄置的資料庫副本驗證新增後能否搜尋及忘記，不單憑結構版本判斷。即使系統時間倒退，清理舊備份時亦會保留本次新快照。
+- 自動擷取在寫入時重新核對更新目標及忘記標記。忘記筆記亦會處理復原後仍與原筆記相連的編輯版本。選用重新排序時，即使排序失敗，搜尋亦會再次核對可見範圍。
+
 ## 1.1.1
 
 - Hermind JSON import removes marked private text from scopes and link relations before using them. A private-only scope does not fall back to the default scope. Public scopes and relations still work. Import also cleans entity names, tag strings, generated keywords, learned terms and model labels. Preview and apply explain invalid `kind`, `created_at`, `trust` and `status` without quoting the input. Existing records are not rewritten.
