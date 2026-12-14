@@ -158,7 +158,7 @@ def version(src: Path = ROOT) -> str:
 
 
 def git_url() -> str:
-    """The git source pinned to this release's tag, so a client installs the tested code and not whatever main is now."""
+    """The Git source pinned to the tag for this version."""
     v = version()
     return f"{GIT_REPO}@v{v}" if re.fullmatch(r"\d+\.\d+\.\d+", v) else GIT_REPO
 
@@ -289,7 +289,8 @@ def doctor() -> dict:
             detected.append(client)
     out["clients_detected"] = detected
     if not out["hermind"]["is_checkout"]:
-        steps.append("install-hermes needs a git checkout (tools/deploy.sh is missing here); git clone --branch v{} https://github.com/fungane/hermind.git".format(version()))
+        steps.append(f"install-hermes needs the local {version()} source tree (tools/deploy.sh is missing here). "
+                     f"If the tag is available, git clone --branch v{version()} https://github.com/fungane/hermind.git")
     if not (out["commands"]["uvx"] or out["commands"]["pipx"]):
         steps.append("for `config --source git` install uv (https://docs.astral.sh/uv/) or use `--source checkout`")
     if not out["semantic_search"]["set_up"]:
@@ -467,8 +468,12 @@ def resolve_home(ns) -> Path:
     return base / "profiles" / ns.profile
 
 
+class _DatabaseSelectionError(RuntimeError):
+    """A database selection error that can be shown to the user."""
+
+
 def _install_db_file(home: Path) -> Path:
-    """Resolve the selected profile's Hermind database before install or rollback."""
+    """Resolve and validate the database location configured for a local Hermes home."""
     config_path = home / "config.yaml"
     unreadable = "cannot verify config.yaml; check that the profile configuration is a readable file"
     try:
@@ -477,17 +482,17 @@ def _install_db_file(home: Path) -> Path:
         raw = config_path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         if config_path.is_symlink():
-            raise RuntimeError(unreadable) from None
+            raise _DatabaseSelectionError(unreadable) from None
         return default_db_file(home)
     except (OSError, UnicodeError):
-        raise RuntimeError(unreadable) from None
+        raise _DatabaseSelectionError(unreadable) from None
     if not raw.strip():
         return default_db_file(home)
 
     try:
         import yaml
     except ImportError:
-        raise RuntimeError("cannot verify config.yaml without PyYAML; rerun with Hermes' Python environment") from None
+        raise _DatabaseSelectionError("cannot verify config.yaml without PyYAML; rerun with Hermes' Python environment") from None
 
     class ProfileLoader(yaml.SafeLoader):
         def compose_mapping_node(self, anchor):
@@ -500,42 +505,43 @@ def _install_db_file(home: Path) -> Path:
 
     try:
         config = yaml.load(raw, Loader=ProfileLoader)
-    except (yaml.YAMLError, RecursionError, ValueError):
-        raise RuntimeError("cannot verify config.yaml; check for invalid YAML or duplicate keys") from None
+    except Exception:
+        # YAML constructors can raise built-in exceptions that include the offending value.
+        raise _DatabaseSelectionError("cannot verify config.yaml; check for invalid YAML or duplicate keys") from None
     if config is None:
         return default_db_file(home)
     invalid_section = "cannot verify config.yaml; check that the profile, plugins and Hermind settings are YAML mappings"
     if not isinstance(config, dict):
-        raise RuntimeError(invalid_section)
+        raise _DatabaseSelectionError(invalid_section)
     plugins = config.get("plugins")
     if plugins is None:
         return default_db_file(home)
     if not isinstance(plugins, dict):
-        raise RuntimeError(invalid_section)
+        raise _DatabaseSelectionError(invalid_section)
     settings = plugins.get("hermind")
     if settings is not None and not isinstance(settings, dict):
-        raise RuntimeError(invalid_section)
+        raise _DatabaseSelectionError(invalid_section)
     if not settings:
         settings = plugins.get("decision-memory")
     if settings is not None and not isinstance(settings, dict):
-        raise RuntimeError(invalid_section)
+        raise _DatabaseSelectionError(invalid_section)
     path = settings.get("db_path") if settings else None
     # The provider only uses legacy filename discovery for its exact default setting.
     if path in (None, "", "$HERMES_HOME/hermind.db"):
         return default_db_file(home)
     invalid_path = "cannot verify db_path in config.yaml; use an absolute database path or $HERMES_HOME/path.db"
     if not isinstance(path, str) or not path.isprintable():
-        raise RuntimeError(invalid_path)
+        raise _DatabaseSelectionError(invalid_path)
     # Validate the tokens before expanding so a literal '$' in the profile directory is preserved.
     home_token = r"\$\{HERMES_HOME\}|\$HERMES_HOME(?!\w)"
     if "$" in re.sub(home_token, "", path):
-        raise RuntimeError(invalid_path)
+        raise _DatabaseSelectionError(invalid_path)
     try:
         db = Path(re.sub(home_token, lambda _: str(home.absolute()), path)).expanduser()
     except RuntimeError:
-        raise RuntimeError(invalid_path) from None
+        raise _DatabaseSelectionError(invalid_path) from None
     if not db.is_absolute():
-        raise RuntimeError(invalid_path)
+        raise _DatabaseSelectionError(invalid_path)
 
     plugin = home / "plugins" / "hermind"
     try:
@@ -547,10 +553,15 @@ def _install_db_file(home: Path) -> Path:
     except (OSError, RuntimeError):
         regular = False
     if not regular:
-        raise RuntimeError("cannot verify db_path in config.yaml; check that it points to a readable database file")
+        raise _DatabaseSelectionError("cannot verify db_path in config.yaml; check that it points to a readable database file")
     if inside_plugin:
-        raise RuntimeError("db_path in config.yaml is inside the replaceable plugin directory; use a database outside it")
+        raise _DatabaseSelectionError("db_path in config.yaml is inside the replaceable plugin directory; use a database outside it")
     return db
+
+
+def _selected_profile_db(profile: str) -> Path:
+    home = resolve_home(argparse.Namespace(hermes_home=None, profile=profile))
+    return _install_db_file(home)
 
 
 def sha(path: Path) -> str:
@@ -695,7 +706,8 @@ def install_hermes(ns) -> dict:
                           "(use --hermes-home to point elsewhere if Hermes is installed somewhere else)")
         return res
     if not (ROOT / "tools" / "deploy.sh").exists():
-        res["error"] = "this is not a git checkout (tools/ is missing); clone --branch v{} https://github.com/fungane/hermind.git and run it from there".format(version())
+        res["error"] = (f"checkout is incomplete (tools/ is missing). Run from the local {version()} source tree. "
+                        f"If the tag is available, git clone --branch v{version()} https://github.com/fungane/hermind.git")
         return res
     if not home.is_dir():
         res["error"] = f"{home} does not exist: is Hermes installed for this profile? (use --hermes-home to point elsewhere)"
@@ -759,20 +771,39 @@ def install_hermes(ns) -> dict:
     return res
 
 
+def _latest_plugin_backup(backups: Path) -> Path | None:
+    found = []
+    for path in backups.glob("hermind-plugin-*"):
+        match = re.fullmatch(r"hermind-plugin-\S+-([0-9]{8}-[0-9]{6})(?:-([1-9][0-9]*))?", path.name)
+        if not match or path.is_symlink() or not (path / "plugin.yaml").is_file():
+            continue
+        stamp, suffix = match.groups()
+        try:
+            time.strptime(stamp, "%Y%m%d-%H%M%S")
+        except ValueError:
+            continue
+        found.append(((stamp, int(suffix or 0)), path))
+    if not found:
+        return None
+    latest = max(rank for rank, _ in found)
+    choices = [path for rank, path in found if rank == latest]
+    if len(choices) > 1:
+        raise RuntimeError("multiple plugin backups share the latest timestamp and collision suffix; pass --rollback BACKUP_DIR")
+    return choices[0]
+
+
 def rollback_hermes(ns) -> dict:
     home = resolve_home(ns)
     plugin = home / "plugins" / "hermind"
+    backups = home / "backups"
     res: dict = {"ok": False, "hermes_home": str(home)}
-    choice = Path(ns.rollback).expanduser() if ns.rollback and ns.rollback is not True else None
-    if choice is None:
-        found = sorted((home / "backups").glob("hermind-plugin-*"))
-        choice = found[-1] if found else None
-    if choice is None or not (choice / "plugin.yaml").exists():
-        res["error"] = "no plugin backup found (looked in " + str(home / "backups") + ")"
-        return res
     from db_backup import BackupError
 
     try:
+        choice = _latest_plugin_backup(backups) if ns.rollback is True else Path(ns.rollback).expanduser()
+        if choice is None or not (choice / "plugin.yaml").exists():
+            res["error"] = f"no plugin backup found (looked in {backups})"
+            return res
         db = _install_db_file(home)
         with tempfile.TemporaryDirectory(prefix="hermind-verify-") as verify_dir:
             _, verify = _verify_plugin_database(db, choice, Path(verify_dir))
@@ -963,7 +994,10 @@ def config_cmd(ns) -> tuple[dict, int]:
     if ns.remote_hermes_profile and not ns.remote:
         return {"error": "--remote-hermes-profile needs --remote USER@HOST"}, 2
     if ns.db_from_profile:
-        ns.db = str(default_db_file(resolve_home(argparse.Namespace(hermes_home=None, profile=ns.db_from_profile))))
+        try:
+            ns.db = str(_selected_profile_db(ns.db_from_profile))
+        except _DatabaseSelectionError as exc:
+            return {"error": str(exc)}, 2
     if ns.db:
         env["HERMIND_DB"] = ns.db if ns.remote else str(Path(ns.db).expanduser())
     if ns.trust_writes and not ns.write:
@@ -983,7 +1017,7 @@ def config_cmd(ns) -> tuple[dict, int]:
         out["note_alias"] = f"{client} reads the same file as {ALIASES[client]}: one entry covers the CLI, the IDE extension and the desktop app"
     out["surface"] = next((k for k, v in SURFACE.items() if client in v), "other")
     if ns.source == "git":
-        out["note"] = f"installs the tagged release v{version()} from GitHub with uvx; --source checkout runs a local clone instead"
+        out["note"] = f"requires the remote v{version()} tag for uvx; use --source checkout for this local copy"
     if ns.source == "checkout":
         out["note"] = "points at this checkout and this Python; moving either breaks it"
     if ns.remote and ns.restricted:
@@ -1011,6 +1045,16 @@ def config_text(d: dict) -> str:
 def authorize_key(ns) -> dict:
     """Print the authorized_keys line for the machine that holds the notes. Never edits authorized_keys itself."""
     res: dict = {"ok": False}
+    if ns.db:
+        db = Path(ns.db).expanduser()
+    elif ns.profile:
+        try:
+            db = _selected_profile_db(ns.profile)
+        except _DatabaseSelectionError as exc:
+            res["error"] = str(exc)
+            return res
+    else:
+        db = default_db_file(resolve_home(argparse.Namespace(hermes_home=None, profile=None)))
     pub: str | None = None
     if ns.generate:
         key = Path(ns.generate).expanduser()
@@ -1038,10 +1082,6 @@ def authorize_key(ns) -> dict:
     if not pub or not re.match(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+|sk-\S+) [A-Za-z0-9+/=]+( .*)?$", pub) or "\n" in pub:
         res["error"] = "need one public key line (ssh-ed25519 AAAA... comment): use --pubkey FILE.pub or --generate FILE"
         return res
-    if ns.db:
-        db = Path(ns.db).expanduser()
-    else:
-        db = default_db_file(resolve_home(argparse.Namespace(hermes_home=None, profile=ns.profile)))
     checkout = Path(ns.checkout).expanduser() if ns.checkout else ROOT
     server = checkout / "hermind_mcp.py"
     if not server.exists() and (checkout / "hermind" / "hermind_mcp.py").exists():
@@ -1080,6 +1120,16 @@ def authorize_key(ns) -> dict:
 # -- review and audit: the maintainer's side of the privacy controls ---------------------------------------------------
 
 
+AUDIT_FORGET_NOTICE = (
+    "Before using memory_forget, tell the user that forgetting even one tracked source can delete the entire "
+    "generated summary, including unrelated text added in a full replacement. If the user wants to keep an unrelated "
+    "fact, first save it with `hermind remember --db FILE --json TEXT` using new standalone wording free of source "
+    "references. Identical normalized text can reuse the old ID. Verify the save returned created=true and a distinct "
+    "new ID before proceeding. "
+    "See docs/privacy.md#forgetting-a-note for private backup and verification steps."
+)
+
+
 def _db_candidates(ns) -> list[Path]:
     """Every database path `review` and `audit-db` would use, in resolution order. --db or --profile, when given, is
     the only candidate. Otherwise: the default Hermes home's database (what 1.0.1 used, so a Hermes user sees no
@@ -1088,7 +1138,7 @@ def _db_candidates(ns) -> list[Path]:
         return [Path(ns.db).expanduser()]
     profile = getattr(ns, "profile", None)
     if profile:
-        return [default_db_file(resolve_home(argparse.Namespace(hermes_home=None, profile=profile)))]
+        return [_selected_profile_db(profile)]
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from store_common import with_legacy_fallback
@@ -1104,18 +1154,14 @@ def _db_candidates(ns) -> list[Path]:
 
 
 def _db_path(ns) -> Path:
-    for path in _db_candidates(ns):
+    candidates = _db_candidates(ns)
+    for path in candidates:
         if path.exists():
             return path
-    return _db_candidates(ns)[-1]
-
-
-def _db_not_found(ns) -> str:
-    candidates = _db_candidates(ns)
     if len(candidates) == 1:
-        return f"{candidates[0]} does not exist: check --db / --profile"
+        raise _DatabaseSelectionError(f"{candidates[0]} does not exist: check --db / --profile")
     tried = ", ".join(str(p) for p in candidates)
-    return f"no database found (tried, in order: {tried}): pass --db FILE or --profile NAME"
+    raise _DatabaseSelectionError(f"no database found (tried, in order: {tried}): pass --db FILE or --profile NAME")
 
 
 def _ids(text: str) -> list[int]:
@@ -1135,6 +1181,8 @@ def _ids(text: str) -> list[int]:
 def review_cmd(ns) -> dict:
     try:
         return _review_cmd(ns)
+    except _DatabaseSelectionError as e:
+        return {"ok": False, "error": str(e)}
     except RuntimeError as e:
         if type(e).__name__ != "EncryptionError":
             raise
@@ -1146,8 +1194,6 @@ def review_cmd(ns) -> dict:
 def _review_cmd(ns) -> dict:
     """List, confirm or reject the notes waiting in the review queue (what MCP agents and the LLM extractor wrote)."""
     db = _db_path(ns)
-    if not db.exists():
-        return {"ok": False, "error": _db_not_found(ns)}
     sys.path.insert(0, str(ROOT))
     from store import DecisionStore
     store = DecisionStore(str(db))
@@ -1197,9 +1243,10 @@ def review_text(d: dict) -> str:
 def audit_db(ns) -> dict:
     """Read-only scan of a database for notes that look like they hold a credential or personal data. Changes nothing.
     Excerpts are shown with personal data masked; a note with a credential-like value is listed without any excerpt."""
-    db = _db_path(ns)
-    if not db.exists():
-        return {"ok": False, "error": _db_not_found(ns)}
+    try:
+        db = _db_path(ns)
+    except _DatabaseSelectionError as exc:
+        return {"ok": False, "error": str(exc)}
     sys.path.insert(0, str(ROOT))
     import dbdriver
     from pii import find_pii, redact_pii
@@ -1252,8 +1299,9 @@ def audit_db(ns) -> dict:
            "findings": findings[:ns.limit], "shown": min(len(findings), ns.limit),
            "entities_scanned": n_entities, "entities_flagged": len(entity_findings),
            "entity_findings": entity_findings[:ns.limit],
-           "note": "pattern matching only: expect some false positives and some misses (names, addresses and free text are not detected). "
-                   "Nothing was changed. Remove a note with memory_forget, or edit it with memory_update."}
+           "note": ("pattern matching only: expect some false positives and some misses (names, addresses and free text are not detected). "
+                    f"Nothing was changed. {AUDIT_FORGET_NOTICE} "
+                    "Edit a note with memory_update.")}
     if entity_findings:
         res["entity_advice"] = ("an ENTITY row (name or alias) looks like a credential; the value is not shown. Hermind has no command or tool "
                                 "that edits or removes an entity alias, and memory_forget/memory_update only touch notes. To clear it, stop "
@@ -1383,9 +1431,10 @@ def import_projects(ns) -> dict:
     mapping, why = _read_session_map(ns.file)
     if mapping is None:
         return {"ok": False, "usage": True, "error": why}
-    db = _db_path(ns)
-    if not db.exists():
-        return {"ok": False, "usage": True, "error": _db_not_found(ns)}
+    try:
+        db = _db_path(ns)
+    except _DatabaseSelectionError as exc:
+        return {"ok": False, "usage": True, "error": str(exc)}
     sys.path.insert(0, str(ROOT))
     try:
         con = _open_read_only(db)
@@ -1500,7 +1549,10 @@ def install_hook(ns) -> dict:
     --write applies it after saving a backup. Only the entry that runs hermind-hook is ever touched."""
     settings = Path(os.path.expanduser(ns.settings))
     if ns.db_from_profile:
-        ns.db = str(default_db_file(resolve_home(argparse.Namespace(hermes_home=None, profile=ns.db_from_profile))))
+        try:
+            ns.db = str(_selected_profile_db(ns.db_from_profile))
+        except _DatabaseSelectionError as exc:
+            return {"ok": False, "error": str(exc)}
     db = str(Path(ns.db).expanduser()) if ns.db else None
     ns.source = ns.source or default_source()
     cmd = hook_command(ns, db)
@@ -2040,7 +2092,8 @@ def _main(argv=None) -> int:
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("audit-db", description="Read-only scan of a database for notes that look like they hold a "
                        "credential or personal data. Database: --db or --profile if given, else the first that exists of "
-                       "the default Hermes home's database, $HERMIND_DB and ~/.hermind/memory.db.")
+                       "the default Hermes home's database, $HERMIND_DB and ~/.hermind/memory.db.",
+                       epilog=AUDIT_FORGET_NOTICE)
     s.add_argument("--profile")
     s.add_argument("--db")
     s.add_argument("--limit", type=int, default=50)

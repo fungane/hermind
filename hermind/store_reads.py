@@ -8,11 +8,11 @@ from typing import Iterable
 
 try:
     from .store_common import (
-        _clean_tags, _entity_key, _now, day_bounds, valid_at
+        RefusedWrite, _clean_tags, _entity_key, _now, day_bounds, valid_at
     )
 except ImportError:  # loaded as a top-level module (tools/)
     from store_common import (
-        _clean_tags, _entity_key, _now, day_bounds, valid_at
+        RefusedWrite, _clean_tags, _entity_key, _now, day_bounds, valid_at
     )
 
 
@@ -21,8 +21,50 @@ class ReadMixin:
 
     def get(self, note_id: int) -> dict | None:
         with self._lock:
-            r = self.conn.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
-        return self._row(r) if r else None
+            row = self.conn.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
+            return self._row_with_canonical(row, self._scopes(None)) if row is not None else None
+
+    def _row_with_canonical(self, row, scopes, cache=None) -> dict:
+        note = self._row(row)
+        if row["status"] in ("merged", "superseded"):
+            target = self._canonical_target(row, scopes, cache)
+            note["canonical_id"] = target["id"] if target is not None else None
+        return note
+
+    def _history_parent(self, note_id: int):
+        links = self.conn.execute(
+            "SELECT dst, rel FROM note_links WHERE src=? "
+            "AND rel IN ('version_of', 'merged_into', 'superseded_by') LIMIT 2", (note_id,)).fetchall()
+        if len(links) > 1:
+            raise RefusedWrite("cannot resolve ambiguous note history")
+        return links[0] if links else None
+
+    def _history_route(self, row, cache=None):
+        """Yield each row and its outgoing history edge up to the first live or rejected row."""
+        seen = set()
+        while row is not None and row["id"] not in seen:
+            note_id = row["id"]
+            if row["status"] in ("active", "rejected"):
+                yield row, None
+                return
+            seen.add(note_id)
+            edge = self._history_parent(note_id)
+            if edge is None or (row["status"] == "merged" and edge["rel"] == "superseded_by"):
+                break
+            yield row, edge
+            row = self._fetch((edge["dst"],), cache).get(edge["dst"])
+        raise RefusedWrite("cannot resolve incomplete or cyclic note history")
+
+    def _canonical_target(self, row, scopes, cache=None):
+        try:
+            for member, edge in self._history_route(row, cache):
+                if scopes is not None and member["scope"] not in scopes:
+                    return None
+                if edge is None and member["status"] == "active":
+                    return member
+        except RefusedWrite:
+            return None
+        return None
 
     def _drop_deleted_notes(self, notes: list[dict]) -> list[dict]:
         with self._lock:
@@ -52,7 +94,8 @@ class ReadMixin:
         sql += " ORDER BY pinned DESC, created_at DESC LIMIT ?"
         args.append(max(1, min(int(limit or 20), 500)))
         with self._lock:
-            return [self._row(r) for r in self.conn.execute(sql, args)]
+            cache = {}
+            return [self._row_with_canonical(r, sc, cache) for r in self.conn.execute(sql, args)]
 
     def count(self) -> int:
         with self._lock:
@@ -163,7 +206,8 @@ class ReadMixin:
                     rows = rows[:limit]
             if timeline:  # keep the newest matches, shown oldest first
                 rows.reverse()
-            notes = [self._row(r) for r in rows]
+            cache = {r["id"]: r for r in rows}
+            notes = [self._row_with_canonical(r, self._scopes(None), cache) for r in rows]
             if timeline:
                 stale = self.stale_ids([n["id"] for n in notes])
                 for n in notes:

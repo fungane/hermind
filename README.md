@@ -10,7 +10,7 @@ Chinese or Cantonese. No server, no cloud account, no LLM or API key needed. Bui
 
 English · [繁體中文](README.zh-TW.md)
 
-![version](https://img.shields.io/badge/version-1.1.2-blue) ![python](https://img.shields.io/badge/python-3.10%2B-blue)
+![version](https://img.shields.io/badge/version-1.1.3-blue) ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![deps](https://img.shields.io/badge/runtime%20deps-stdlib%20only-green) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 </div>
@@ -27,6 +27,10 @@ That is real output from a fresh database with three notes and lexical search on
 the note can still miss; the optional [semantic search](docs/setup.md#semantic-search) closes most of that gap with a
 local model (one download, no API key).
 
+**1.1.3** adds a warning to the `memory_forget` tool description about deleting tracked sources of edited summaries.
+It uses database format 6.
+[Changelog and upgrade or downgrade steps](CHANGELOG.md#113)
+
 **In 1.1.2,** edits keep exact casing and return the ID of the current note, including when you
 edit through a visible merged ID. Historical reads use the validity dates of each version. Forgetting removes linked edit
 history and supported derived summaries from the database. The patch also improves export writes, backup retention and
@@ -36,15 +40,14 @@ install checks. The base CLI and MCP runtime works offline with Python's standar
 
 ## Install
 
-If you need a `v1.1.2` checkout, clone the tag and enter the directory.
+Check out `v1.1.3` and run the commands below from that directory.
 
 ```bash
-git clone --branch v1.1.2 https://github.com/fungane/hermind.git
+git clone --branch v1.1.3 --depth 1 https://github.com/fungane/hermind.git
 cd hermind
 ```
 
-Run the commands below from the checkout root. To have an agent set it up, point it to the install runbook in that
-checkout. [AGENTS.md](AGENTS.md)
+To have an agent set it up, point it to the install runbook. [AGENTS.md](AGENTS.md)
 
 **Hermes agent** (automatic recall and capture, review queue)
 
@@ -79,12 +82,6 @@ python3 hermind_cli.py remember --db ./example.db "Atlas uses PostgreSQL for ord
 python3 hermind_cli.py search --db ./example.db "which database for orders"
 ```
 
-You can also run the CLI at `v1.1.2` with `uvx`.
-
-```bash
-uvx --from git+https://github.com/fungane/hermind@v1.1.2 hermind selftest
-```
-
 In the examples below, run `hermind` from an installed package or use `python3 hermind_cli.py` from the checkout.
 For local wheel and client setup commands, see [Setup](docs/setup.md#install).
 
@@ -96,7 +93,13 @@ For local wheel and client setup commands, see [Setup](docs/setup.md#install).
 | Hermes plugin | `hermind.db` in each Hermes profile, e.g. `~/.hermes/hermind.db` |
 
 The two routes use different files unless you point them at the same one (`hermind config CLIENT --db-from-profile NAME`).
-Each is a single SQLite file readable only by you.
+Each route uses one SQLite database. File permissions do not separate people sharing an OS account.
+A connected agent may send recalled text to its model provider. [Privacy](docs/privacy.md)
+
+**Check a first install.** If the installer prints `"skipped": true`, it did not install the plugin. Check the profile
+before changing the provider. After restarting, save a made-up fact and ask about it in a new conversation. If the
+reply is wrong, try `memory_search` and `memory_get` in the same profile before saving it again. The CLI example
+above uses a separate file; edits and forgetting are agent tools, not CLI subcommands.
 
 - **Export** notes and their history with `hermind export --out notes.json`. JSONL and Markdown are also available.
   Each file is published after it finishes writing. A Markdown folder can still contain earlier files from a failed run.
@@ -104,9 +107,14 @@ Each is a single SQLite file readable only by you.
   `hermind import SOURCE` previews, `--apply` imports after a backup, `--revert` undoes it.
 - **Edit** with `memory_update`. Send the full replacement text, including details you want to keep. Use the returned
   note ID for follow-up calls. `memory_get` can show edit history, and `as_of` can read the version valid on a given date.
-- **Forget** with `memory_forget` in Hermes or with MCP `--write --tools search,get,remember,update,forget`. MCP refuses
-  an operation that would affect notes outside its visible scopes. Client transcripts, earlier exports and backups may
-  still contain the text. [Privacy](docs/privacy.md#forgetting-a-note)
+- **Before forgetting**, tell the user that deleting one tracked source deletes the entire generated summary, even
+  after a full replacement with unrelated text. The warning guides the agent, and `memory_forget` can proceed without
+  confirmation. Save unrelated edits in a separate note and verify its new ID and text first. After upgrading and
+  restarting Desktop, start a **new conversation** before forgetting. Resumed conversations can keep old tool
+  descriptions. Check the local warning with `hermind audit-db --help` or `python3 hermind_cli.py audit-db --help`
+  from the checkout. Use `memory_forget` in Hermes or with MCP `--write --tools search,get,remember,update,forget`.
+  MCP refuses operations outside its visible scopes. Client transcripts, earlier exports and backups may still contain
+  the text. [Backup and separate note steps](docs/privacy.md#forgetting-a-note)
 - **Back up** before changing code or data. Schema upgrades keep the three newest upgrade copies. Manual archive
   retention applies per source database, even in a shared destination. [Import, export and backup](docs/import-export.md)
 
@@ -157,8 +165,8 @@ Measured on Linux with 5,000 short synthetic notes; your numbers will vary with 
 | Database | about 6 MB per 5,000 short notes |
 | Optional semantic search (a separate worker that exits after 5 idle minutes) | about 180 to 960 MB of RAM while awake, depending on the model |
 
-The MCP figures are the Python server process itself; the `uvx` one-liner above also keeps a small `uv` launcher
-process running beside it (about 30 MB), which installing with `uv tool install` and running `hermind-mcp` directly avoids.
+The MCP figures cover the Python server process. Setups using `uvx` add about 30 MB for the `uv` launcher.
+[MCP client setup](docs/setup.md#mcp-clients)
 
 ## How it works
 
@@ -178,7 +186,10 @@ Notes stay in the file on your machine; nobody, including the author, receives t
 you turn it on: an LLM endpoint you configure for the optional tools (off by default), the one-time model download for
 semantic search, and whatever your MCP client sends to its own model provider. Pattern-based redaction misses unusual
 formats, and stored text can still carry prompt injection; both are reduced, not eliminated.
-[docs/privacy.md](docs/privacy.md) has the full list and the encryption guide. Vulnerabilities: [SECURITY.md](.github/SECURITY.md).
+[docs/privacy.md](docs/privacy.md) has the full list and the encryption guide.
+
+Report vulnerabilities privately on GitHub. If the form is unavailable, follow the security policy.
+[Private reporting form](https://github.com/fungane/hermind/security/advisories/new) · [Security policy](.github/SECURITY.md)
 
 ## Documentation
 

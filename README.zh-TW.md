@@ -10,7 +10,7 @@
 
 [English](README.md) · 繁體中文
 
-![version](https://img.shields.io/badge/version-1.1.2-blue) ![python](https://img.shields.io/badge/python-3.10%2B-blue)
+![version](https://img.shields.io/badge/version-1.1.3-blue) ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![deps](https://img.shields.io/badge/runtime%20deps-stdlib%20only-green) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 </div>
@@ -26,6 +26,9 @@
 這是一個只有三則筆記、只用字詞搜尋的全新資料庫的真實輸出。問題和筆記完全沒有共同字詞時仍然可能找不到；選用的
 [語意搜尋](docs/setup.md#semantic-search)用本機模型補回大部分（下載一次，不需要 API key）。
 
+**1.1.3** 在 `memory_forget` 的工具說明加入提示，交代刪除可追蹤來源對已編輯摘要的影響。資料庫格式維持第 6 版。
+[更新紀錄、升級及降級步驟](CHANGELOG.md#113)
+
 **在 1.1.2 版中，**編輯會保留指定的英文字母大小寫。使用可見的已合併筆記編號編輯時，
 結果會傳回現行筆記的編號。查閱歷史版本時會按各版本的有效期選取。要求忘記筆記會從資料庫移除相連的編輯紀錄及可追蹤來源的衍生摘要。
 本版亦改進匯出寫入、備份保留及安裝檢查。CLI 和 MCP 的基本執行環境只需 Python 標準函式庫，可離線運作，資料庫結構版本為 6。[更新紀錄](CHANGELOG.md#112)
@@ -34,14 +37,14 @@
 
 ## 安裝
 
-若尚未有 `v1.1.2` 的原始碼，請以下列指令複製該標籤的原始碼並進入目錄。
+下載 `v1.1.3` 版原始碼，再在該目錄執行下方的安裝指令。
 
 ```bash
-git clone --branch v1.1.2 https://github.com/fungane/hermind.git
+git clone --branch v1.1.3 --depth 1 https://github.com/fungane/hermind.git
 cd hermind
 ```
 
-請在原始碼目錄內執行下方的指令。如由代理代為設定，請提供同一目錄內的安裝手冊。[AGENTS.md](AGENTS.md)（英文）
+如由代理代為設定，請提供安裝手冊。[AGENTS.md](AGENTS.md)（英文）
 
 **Hermes 代理**（自動回想及記錄，附設審核佇列）
 
@@ -74,12 +77,6 @@ python3 hermind_cli.py remember --db ./example.db "Atlas 的訂單用 PostgreSQL
 python3 hermind_cli.py search --db ./example.db "訂單用哪個資料庫"
 ```
 
-也可用 `uvx` 執行固定為 `v1.1.2` 版的命令列工具。
-
-```bash
-uvx --from git+https://github.com/fungane/hermind@v1.1.2 hermind selftest
-```
-
 下文的 `hermind` 指已安裝套件所提供的指令。在原始碼目錄可改用 `python3 hermind_cli.py`。
 本機 wheel 套件與客戶端的設定指令見[安裝說明](docs/setup.md#install)（英文）。
 
@@ -90,8 +87,9 @@ uvx --from git+https://github.com/fungane/hermind@v1.1.2 hermind selftest
 | MCP 伺服器及 `hermind remember/search` | `~/.hermind/memory.db`（或 `$HERMIND_DB`） |
 | Hermes 外掛 | 每個 Hermes profile 裏的 `hermind.db`，例如 `~/.hermes/hermind.db` |
 
-兩個途徑用不同的檔案，除非你指定同一個（`hermind config CLIENT --db-from-profile NAME`）。每個都是只有你能讀的單一
-SQLite 檔。
+兩個途徑用不同的檔案，除非你指定同一個（`hermind config CLIENT --db-from-profile NAME`）。每個途徑各用一個 SQLite 資料庫。共用作業系統帳戶的人不能靠檔案權限互相隔離。連接的 agent 可能把召回的內容傳給模型供應商。[私隱說明](docs/privacy.md)（英文）
+
+**初次安裝後怎樣確認？** 若安裝程式顯示 `"skipped": true`，代表外掛並未安裝，請先核對設定檔，不要切換記憶供應者。重新啟動後，儲存一則虛構資料，在新對話詢問。若答案錯誤，先在同一設定檔用 `memory_search` 和 `memory_get` 核對，避免重複儲存。上面的命令列示例另用一個檔案；編輯和忘記是 agent 工具，並非命令列子指令。
 
 - **匯出**筆記及歷史紀錄可用 `hermind export --out notes.json`，亦可選用 JSONL 或 Markdown 格式。
   檔案會在寫入完成後逐一發佈。若 Markdown 匯出中途失敗，資料夾可能保留較早完成的檔案。
@@ -99,8 +97,13 @@ SQLite 檔。
   先預覽，`--apply` 先備份再匯入，`--revert` 可以撤回。
 - **編輯**請用 `memory_update`，並提交完整替換文字，包括須保留的細節。後續操作請使用傳回的筆記編號。
   `memory_get` 可顯示編輯紀錄，`as_of` 可查閱指定日期有效的版本。
-- **忘記**請用 `memory_forget`。Hermes 內建此工具，MCP 須加上 `--write --tools search,get,remember,update,forget`。
-  如操作涉及可見範圍以外的筆記，MCP 會拒絕。客戶端的對話紀錄、以往的匯出檔及備份仍可能載有相關文字。[私隱說明](docs/privacy.md#forgetting-a-note)（英文）
+- **忘記前**，請先告知使用者，忘記任一可追蹤來源會刪除整則產生的摘要，即使曾以無關文字完整替換亦然。
+  提示供代理參考，`memory_forget` 可直接執行，毋須確認。如要保留無關的編輯內容，請先另存為獨立筆記，並核對新編號及內容。
+  升級並重啟 Desktop 後，請先開啟**全新對話**再忘記筆記。繼續舊對話可能會沿用舊版工具說明。
+  可在本機執行 `hermind audit-db --help` 核對提示，或在原始碼目錄執行 `python3 hermind_cli.py audit-db --help`。
+  Hermes 內建 `memory_forget`，MCP 須加上 `--write --tools search,get,remember,update,forget`。
+  如操作涉及可見範圍以外的筆記，MCP 會拒絕。客戶端的對話紀錄、以往的匯出檔及備份仍可能載有相關文字。
+  [備份及另存步驟](docs/privacy.md#forgetting-a-note)（英文）
 - **備份**應在更換程式或資料前進行。資料庫結構升級保留最新三份升級備份。手動封存則按來源資料庫各自保留，
   即使共用同一目的地亦然。[匯入、匯出及備份](docs/import-export.md)（英文）
 
@@ -146,8 +149,7 @@ SQLite 檔。
 | 資料庫 | 每 5,000 則短筆記約 6 MB |
 | 選用的語意搜尋（獨立的 worker，閒置 5 分鐘後自動結束） | 運行時約 180 至 960 MB 記憶體，視乎模型 |
 
-以上 MCP 數字是 Python 伺服器程序本身；用上面的 `uvx` 指令啟動時，旁邊還會多一個小型的 `uv` 啟動程序（約 30 MB），
-改用 `uv tool install` 安裝再直接執行 `hermind-mcp` 就不會有這個額外程序。
+以上 MCP 數字只計 Python 伺服器程序。用 `uvx` 啟動會多用約 30 MB。[MCP 客戶端設定](docs/setup.md#mcp-clients)（英文）
 
 ## 運作原理
 
@@ -165,7 +167,10 @@ LongMemEval-S（470 條英文問題）上，單靠字詞搜尋，正確的 sessi
 筆記留在你機器上的檔案裏；沒有人會收到，包括作者。除非你自己開啟，否則不會有東西離開你的機器：你為選用工具設定的
 LLM 端點（預設關閉）、語意搜尋的一次性模型下載，以及你的 MCP 客戶端送去它自己模型供應商的內容。靠規則找個人資料會漏掉
 不常見的格式，儲存的文字也仍然可能帶有提示注入；兩者都只是減少，不是消除。完整清單和加密指南見
-[docs/privacy.md](docs/privacy.md)（英文）。保安漏洞請按 [SECURITY.md](.github/SECURITY.md) 私下報告。
+[docs/privacy.md](docs/privacy.md)（英文）。
+
+如發現保安漏洞，請在 GitHub 私下回報。如未能開啟表格，請按保安政策索取私下回報渠道。
+[私下回報表格](https://github.com/fungane/hermind/security/advisories/new) · [保安政策](.github/SECURITY.md)（英文）
 
 ## 文件
 

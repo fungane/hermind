@@ -11,13 +11,13 @@ from typing import Iterable
 try:
     from .store_common import (
         DAY, GENERIC_ENTITIES, HOT_HALF_LIFE_DAYS, IDLE_DECAY, PROGRESS_DECAY, RE_PROGRESS, MERGE_CONTAINMENT, MERGE_JACCARD,
-        MERGE_JACCARD_ANY_KIND, SUPERSEDE_JACCARD, _now, _set_sim, default_expiry, normalize, numbers,
+        MERGE_JACCARD_ANY_KIND, SUPERSEDE_JACCARD, RefusedWrite, _now, _set_sim, default_expiry, normalize, numbers,
         sim_features, slot_values
     )
 except ImportError:  # loaded as a top-level module (tools/)
     from store_common import (
         DAY, GENERIC_ENTITIES, HOT_HALF_LIFE_DAYS, IDLE_DECAY, PROGRESS_DECAY, RE_PROGRESS, MERGE_CONTAINMENT, MERGE_JACCARD,
-        MERGE_JACCARD_ANY_KIND, SUPERSEDE_JACCARD, _now, _set_sim, default_expiry, normalize, numbers,
+        MERGE_JACCARD_ANY_KIND, SUPERSEDE_JACCARD, RefusedWrite, _now, _set_sim, default_expiry, normalize, numbers,
         sim_features, slot_values
     )
 
@@ -136,11 +136,11 @@ class ConsolidateMixin:
                             best = (j, cid, rel)
                     if best:
                         _, cid, (rel, keep, drop) = best
-                        self._fold(drop, keep, rel, now)
-                        stats[rel] += 1
-                        for i in (keep, drop):
-                            cache.pop(i, None)
-                            ents_cache.pop(i, None)
+                        if self._fold(drop, keep, rel, now):
+                            stats[rel] += 1
+                            for i in (keep, drop):
+                                cache.pop(i, None)
+                                ents_cache.pop(i, None)
                     self.conn.execute("UPDATE notes SET consolidated_at=? WHERE id=?", (now, nid))
             done += len(chunk)
             time.sleep(0.002)   # Python locks are not fair: give a waiting reader/writer the chance to take the lock
@@ -234,15 +234,44 @@ class ConsolidateMixin:
             return "superseded", newer["id"], older["id"]
         return None
 
-    def _fold(self, drop: int, keep: int, rel: str, now: float) -> None:
-        """Hide *drop* behind *keep* (and re-point anything that was hidden behind *drop*)."""
+    def _history_descendants(self, note_id: int):
+        rows = self.conn.execute("""
+            WITH RECURSIVE branch(id) AS (
+                SELECT ?
+                UNION
+                SELECT n.id FROM branch b JOIN note_links l ON l.dst=b.id JOIN notes n ON n.id=l.src
+                WHERE l.rel IN ('merged_into','superseded_by','version_of') AND n.status IN ('merged','superseded')
+            )
+            SELECT n.id, n.scope, n.status FROM branch b JOIN notes n ON n.id=b.id WHERE n.id!=?
+        """, (note_id, note_id)).fetchall()
+        for row in rows:
+            edge = self._history_parent(row["id"])
+            if row["status"] == "merged" and edge["rel"] == "superseded_by":
+                raise RefusedWrite("cannot resolve ambiguous note history")
+        return rows
+
+    def _fold(self, drop: int, keep: int, rel: str, now: float) -> bool:
+        """Hide *drop* behind *keep* and re-point its hidden descendants."""
+        if not self.conn.in_transaction:
+            self.conn.execute("BEGIN IMMEDIATE")
+        dropped = self.conn.execute("SELECT proof_count FROM notes WHERE id=? AND status='active' AND locked=0",
+                                    (drop,)).fetchone()
+        if dropped is None or not self.conn.execute("SELECT 1 FROM notes WHERE id=? AND status='active'",
+                                                    (keep,)).fetchone():
+            return False
+        try:
+            descendants = self._history_descendants(drop)
+            if self._history_parent(drop) is not None:
+                return False
+        except RefusedWrite:
+            return False
         status = "merged" if rel == "merged" else "superseded"
         link = "merged_into" if rel == "merged" else "superseded_by"
-        proof = self.conn.execute("SELECT proof_count FROM notes WHERE id=?", (drop,)).fetchone()[0]
         self.conn.execute("UPDATE notes SET status=?, canonical_id=? WHERE id=?", (status, keep, drop))
-        self.conn.execute("UPDATE notes SET canonical_id=? WHERE canonical_id=?", (keep, drop))
+        self.conn.executemany("UPDATE notes SET canonical_id=? WHERE id=?",
+                              [(keep, row["id"]) for row in descendants])
         if rel == "merged":
-            self.conn.execute("UPDATE notes SET proof_count=proof_count+? WHERE id=?", (proof, keep))
+            self.conn.execute("UPDATE notes SET proof_count=proof_count+? WHERE id=?", (dropped["proof_count"], keep))
         self.conn.execute("INSERT OR IGNORE INTO note_links(src, dst, rel, created_at) VALUES (?,?,?,?)",
                           (drop, keep, link, now))
         if rel != "merged":
@@ -253,6 +282,7 @@ class ConsolidateMixin:
             self.conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?,?)",
                               (f"supersession_end:{drop}", str(when) if changed.rowcount else ""))
             self.conn.execute("UPDATE notes SET valid_from=COALESCE(valid_from, ?) WHERE id=?", (when, keep))
+        return True
 
     def _clear_supersession_end(self, note_id: int, *, legacy_end=None) -> None:
         key = f"supersession_end:{note_id}"
@@ -276,52 +306,68 @@ class ConsolidateMixin:
             return False
         now = _now() if now is None else now
         with self._lock, self.conn:
+            if not self.conn.in_transaction:
+                self.conn.execute("BEGIN IMMEDIATE")
             rows = {r["id"]: r for r in self.conn.execute("SELECT id, status, pinned, locked FROM notes WHERE id IN (?,?)",
                                                           (drop, keep))}
             if len(rows) != 2 or any(r["status"] != "active" for r in rows.values()):
                 return False
             if rows[drop]["pinned"] or rows[drop]["locked"]:
                 return False
-            self._fold(drop, keep, rel, now)
-            return True
+            return self._fold(drop, keep, rel, now)
 
-    def restore(self, note_id: int) -> bool:
-        """Undo a merge/supersede: the note becomes active again and is excluded from future consolidation."""
+    def restore(self, note_id: int, *, scopes=None) -> bool:
+        """Undo a fold and re-point its hidden descendants. Optional scopes limit every affected row."""
         with self._lock, self.conn:
-            r = self.conn.execute("SELECT status, canonical_id, proof_count FROM notes WHERE id=?",
-                                  (note_id,)).fetchone()
-            if not r:
+            if not self.conn.in_transaction:
+                self.conn.execute("BEGIN IMMEDIATE")
+            row = self.conn.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
+            if row is None or (scopes is not None and row["scope"] not in scopes):
                 return False
-            if r["status"] == "rejected":
+            if row["status"] == "rejected":
                 return self.restore_rejected(note_id)
-            if r["status"] == "merged" and r["canonical_id"]:
+            try:
+                route = list(self._history_route(row))
+                descendants = self._history_descendants(note_id)
+            except RefusedWrite:
+                return False
+            if scopes is not None and (any(r["scope"] not in scopes for r, _ in route) or
+                                       any(r["scope"] not in scopes for r in descendants)):
+                return False
+
+            for (member, edge), (parent, _) in zip(route, route[1:]):
+                if member["status"] != "merged" or edge["rel"] != "merged_into":
+                    break
                 self.conn.execute("UPDATE notes SET proof_count=MAX(1, proof_count-?) WHERE id=?",
-                                  (r["proof_count"], r["canonical_id"]))
-            if r["status"] == "superseded" and r["canonical_id"]:
-                k = self.conn.execute("SELECT event_at, created_at FROM notes WHERE id=?",
-                                      (r["canonical_id"],)).fetchone()
-                self._clear_supersession_end(note_id, legacy_end=(k["event_at"] or k["created_at"]) if k else None)
+                                  (row["proof_count"], parent["id"]))
+            edge = route[0][1]
+            if edge is not None and edge["rel"] == "superseded_by":
+                parent = route[1][0]
+                self._clear_supersession_end(note_id, legacy_end=parent["event_at"] or parent["created_at"])
             self.conn.execute("UPDATE notes SET status='active', canonical_id=NULL, locked=1 WHERE id=?", (note_id,))
             self.conn.execute("DELETE FROM note_links WHERE src=? AND rel IN ('merged_into','superseded_by')",
                               (note_id,))
+            self.conn.executemany("UPDATE notes SET canonical_id=? WHERE id=?",
+                                  [(note_id, r["id"]) for r in descendants])
             return True
 
     def history(self, note_id: int, depth: int = 5) -> list[dict]:
         """Notes hidden behind *note_id* (merged duplicates and superseded older versions), newest first."""
         with self._lock:
             out, frontier, seen = [], [note_id], {note_id}
+            cache = {}
             for _ in range(depth):
                 if not frontier:
                     break
                 q = ",".join("?" * len(frontier))
                 rows = self.conn.execute(f"SELECT l.rel, n.* FROM note_links l JOIN notes n ON n.id=l.src "
-                                         f"WHERE l.dst IN ({q})", frontier).fetchall()
+                                         f"WHERE l.dst IN ({q}) AND l.rel!='summary_source'", frontier).fetchall()
                 frontier = []
                 for r in rows:
                     if r["id"] not in seen:
                         seen.add(r["id"])
                         frontier.append(r["id"])
-                        d = self._row(r)
+                        d = self._row_with_canonical(r, None, cache)
                         d["rel"] = r["rel"]
                         out.append(d)
             out.sort(key=lambda d: d["created_at"], reverse=True)

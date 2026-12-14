@@ -126,9 +126,11 @@ sends text changes through `update()` so history is kept. Details in [Setup](set
 
 - `maintenance()` (on startup): purge expired notes, consolidate new notes (merge near-duplicates, supersede outdated `state`
   notes). Nothing is deleted; merged and superseded notes stay restorable.
-- `memory_forget` deletes the note, its merged duplicates and edit history, and leaves tombstones. Rejecting a pending note
-  (`memory_review`) is the reversible alternative: the note stays, hidden.
-- `memory_update` keeps the previous text as a hidden `version_of` row.
+- `memory_forget` deletes the note, its merged duplicates, edit history and entire generated summaries that track it
+  as a source. It leaves tombstones. Follow the pre-deletion steps before calling it. Rejecting a pending note
+  with `memory_review` hides the note and allows review restore. [Before forgetting](privacy.md#forgetting-a-note)
+- `memory_update` keeps the previous text as a hidden `version_of` row. Even a full replacement retains a generated
+  summary's source links.
 - Offline tools (`backfill_aliases`, `build_summaries`, `hermind embed-all`) are never run from the search path.
 
 ## Module map

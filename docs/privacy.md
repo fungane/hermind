@@ -12,7 +12,9 @@ Where your data goes, what protects it, what you control, and how to encrypt the
 
 ## Where your data goes
 
-Hermind is a local program. Nobody, including the author, receives your notes.
+Hermind does not send your database to the maintainer. Local storage does not make an agent session private:
+people with access to the same operating-system account may read the files, and the agent may send recalled
+text to its model provider. Use separate OS accounts and private directories for separate users.
 
 | Data | Where it lives | Leaves the machine when |
 |---|---|---|
@@ -33,7 +35,8 @@ What you should do:
 
 An export can include historical and review-held notes. Treat it as sensitive data. [Import, export and backup](import-export.md#export)
 
-Report vulnerabilities privately using the project policy. [SECURITY.md](../.github/SECURITY.md)
+Report vulnerabilities privately on GitHub. If the form is unavailable, follow the security policy.
+[Private reporting form](https://github.com/fungane/hermind/security/advisories/new) · [Security policy](../.github/SECURITY.md)
 
 ## What you control
 
@@ -62,11 +65,49 @@ it: back it up like a password manager, and encrypt it if the file can leave the
 
 ## Forgetting a note
 
-An edit replaces the current text and keeps the previous text in linked history. If text needs to be removed from
-Hermind, use `memory_forget`. It removes the note, linked edits and merged copies, and generated entity summaries with
-tracked citations to those rows. Separate facts that had been superseded can become active again. A forget digest in the
-database blocks the same normalized text from being added again, even after review restore. An MCP call is refused
-if any affected note falls outside its visible scopes.
+**Before calling `memory_forget`, tell the user what it can delete.** The warning guides the agent. The tool can
+proceed without confirmation. Forgetting even one tracked source deletes the entire generated summary, including
+unrelated wording from a full manual replacement. An edit keeps the summary's source links and its previous text in
+linked history. The cascade also reaches nested summaries.
+
+After upgrading and restarting Desktop, start a **new conversation** before forgetting. Resumed conversations can
+keep old tool descriptions. Check the local warning with `hermind audit-db --help` or, from the checkout,
+`python3 hermind_cli.py audit-db --help`.
+
+1. Identify the live database for the intended Hermes profile or MCP client, including any custom `db_path` or `--db`.
+   If you need a recovery copy, run the checked SQLite backup from the checkout root with `DB` set to that file and
+   `BACKUP_DIR` set to a private, dedicated destination. Wait for exit status 0 and keep the reported archive path
+   somewhere private. Keep the directory owner-only, and keep any encryption key separately. The snapshot can contain
+   the material you are about to forget. Limit access and keep or remove it according to your retention needs.
+
+   ```bash
+   python3 hermind/tools/backup.py --dest "$BACKUP_DIR" "$DB"
+   ```
+
+2. If the user wants to keep an unrelated fact, save **a new note** with `memory_remember` in the intended scope, or use
+   `remember` below for the default scope. Write fresh, standalone wording with no source references or material the
+   user asked to forget. `memory_update` keeps the provenance of the existing summary. Saving identical normalized text
+   can return that summary's ID with `created: false` even if you change the kind or keywords. A refused save returns
+   an error. Before forgetting, require `created: true` and an ID distinct from the source and summary IDs, then verify
+   that ID and its text with `memory_get` or a local search. If the save is held for review, have the maintainer confirm
+   it first. Keep the verified new note if the tool reports similarity. For a new note with no automatic expiry,
+   use `decision` as below, omit the kind, or choose `auto`. Explicit `chat` and `news` kinds can expire.
+   These CLI examples use made-up text. Keep real note text and search output out of shared logs and shell history.
+
+   ```bash
+   python3 hermind_cli.py remember --db "$DB" --kind decision --json 'Gallery humidity checks take place every Tuesday.'
+   python3 hermind_cli.py search --db "$DB" --json 'gallery humidity checks'
+   ```
+
+3. Use `memory_forget` with the selected note ID in Hermes or a write-enabled MCP client with the `forget` tool exposed.
+   This deletes the note, linked edits, merged copies and dependent generated summaries. An MCP call is refused if any
+   affected note falls outside its visible scopes. Use a fresh search (including history) to check the result and verify
+   any independently saved note by its new ID. With `mirror_builtin` enabled, removing a built-in Hermes memory can
+   also forget its matching Hermind note. Follow the same precautions before that removal.
+
+Older databases may only retain citations in edit history. If that evidence was lost, Hermind cannot identify every
+paraphrase or reconstruct prior deletions. Check related notes and exports separately. Separate superseded facts can
+become active again. A forget digest blocks the same normalized text from being added again, even after review restore.
 
 Forgetting operates on the live Hermind database. Handle copies in client transcripts, prompts already sent to model
 providers, earlier exports and backups under their own retention rules. Restoring an older backup can bring forgotten
@@ -100,10 +141,14 @@ python3 hermind/tools/encrypt_db.py ~/.hermes/hermind.db --replace  # swaps it i
                                                            # .plaintext-backup: delete it yourself afterwards
 ```
 
-For a local wheel, use `python3 -m pip install --no-index './hermind-1.1.2-py3-none-any.whl[encrypted]'` if the
+For a local wheel, use `python3 -m pip install --no-index './hermind-1.1.3-py3-none-any.whl[encrypted]'` if the
 SQLCipher driver is already installed, or supply the driver's local wheel with `--find-links DIR`. The conversion
-script above runs from the checkout. To run the encrypted server pinned to `v1.1.2`, use
-`uvx --from "hermind[encrypted] @ git+https://github.com/fungane/hermind@v1.1.2" hermind-mcp`.
+script above runs from the checkout. The Git-backed example below uses the `v1.1.3` tag and needs access to the
+SQLCipher dependency.
+
+```bash
+uvx --from "hermind[encrypted] @ git+https://github.com/fungane/hermind@v1.1.3" hermind-mcp
+```
 
 The copy is verified (same tables and row counts, same `user_version`, `integrity_check`) before `--replace` swaps it in.
 Then put `HERMIND_DB_KEY_FILE` into the environment of **every** process that opens the database: Hermes

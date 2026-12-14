@@ -260,7 +260,7 @@ UPDATE_SCHEMA = {
     "name": "memory_update",
     "description": ("Correct or refresh an existing note instead of adding a near-duplicate (e.g. when "
                     "memory_remember reported it as similar or a possible conflict). Same id; the old text stays in "
-                    "the note's history."),
+                    "the note's history. A generated summary keeps its tracked sources even after a full replacement."),
     "parameters": {"type": "object",
                    "properties": {"id": {"type": "integer", "description": "Note id (#N)."},
                                   "content": {"type": "string", "description": "The full new text of the note."},
@@ -271,8 +271,13 @@ UPDATE_SCHEMA = {
 
 FORGET_SCHEMA = {
     "name": "memory_forget",
-    "description": ("Permanently delete one note by id (when the user asks to forget it, or it is wrong). Its text "
-                    "is remembered as forgotten, so it will not be auto-captured again."),
+    "description": ("Permanently delete a note by ID, its linked edits and merged copies. Forgetting even one "
+                    "tracked source can delete the entire generated summary, including unrelated text added in a "
+                    "full replacement. Tell the user about this risk before calling. Offer a private backup first and "
+                    "explain that it can retain forgotten data. If they want to keep an unrelated fact, first use "
+                    "memory_remember with new standalone wording free of source references. Identical normalized text "
+                    "can reuse the old ID. Verify the save returned created=true and a distinct new ID before "
+                    "proceeding. Saving the same normalized text after forgetting it is refused."),
     "parameters": {"type": "object", "properties": {"id": {"type": "integer", "description": "Note id (#N)."}},
                    "required": ["id"]},
 }
@@ -709,25 +714,24 @@ class HermindProvider(MemoryProvider):
             pass
         if is_ack(query):   # recall only; capture still keeps "OK" answers, which are often approvals of a decision
             return ""
-        limit = int(self._config.get("prefetch_limit", 4) or 0)
+        limit = min(10, int(self._config.get("prefetch_limit", 4) or 0))
         if limit <= 0:
             return ""
         # A prompt that is only filler / generic words has nothing to look up; recalling would add noise.
         if topical_weight(query) < float(self._config.get("prefetch_min_weight", 1.0) or 0.0):
             return ""
-        n = max(3, min(limit, 5))
         use_vec = (self._vec is not None and self._vec.available()
                    and _truthy(self._config.get("prefetch_vectors", True)))
         shared: dict = {}      # search() records the combined multiplier behind each project penalty here
         with self._lock:
-            notes = self._store.search(query, limit=10 if use_vec else n, project=self._project, _shared=shared)
+            notes = self._store.search(query, limit=10 if use_vec else limit, project=self._project, _shared=shared)
         if use_vec:
             # Lexical recall alone ranks chatty prompts by their generic words ("排查 問題"); the embedding worker
             # (~1 s cold, ~20 ms warm) pulls the topical notes back. Any failure or timeout keeps the lexical list.
-            notes = self._vector_fuse([query], notes, n, {}, index=False,
+            notes = self._vector_fuse([query], notes, limit, {}, index=False,
                                       timeout=float(self._config.get("prefetch_vector_timeout", 3.0) or 3.0),
                                       project=self._project, combined=shared.get("project_mult"))
-        notes = notes[:n]
+        notes = notes[:limit]
         self._log_listing("search", [n["id"] for n in notes], source="auto", query=query, n_results=len(notes))
         budget = int(self._config.get("prefetch_chars", 1200) or 1200)
         lines, used = [], 0

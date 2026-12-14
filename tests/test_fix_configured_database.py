@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -55,12 +56,39 @@ def files_under(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
+def windows_git_bash():
+    git = shutil.which("git.exe")
+    roots = list(Path(git).resolve().parents[1:3]) if git else []
+    roots.extend(Path(os.environ[key]) / "Git" for key in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)")
+                 if os.environ.get(key))
+    for root in roots:
+        bin_dir = root / "usr" / "bin"
+        bash = bin_dir / "bash.exe"
+        if (bash.is_file() and (root / "cmd" / "git.exe").is_file()
+                and (bin_dir / "msys-2.0.dll").is_file()):
+            return bash
+    pytest.fail("Git for Windows Bash (Git/usr/bin/bash.exe) is required for the deploy wrapper test")
+
+
 def run(profile, *flags, deploy=False, stdlib_only=False):
     home = profile.parents[2]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMIND_", "HERMES_", "PYTHON"))}
     env.update(HOME=str(home), USERPROFILE=str(home), TMPDIR=str(home), TEMP=str(home), TMP=str(home),
                SAMPLE_DB=str(profile / "unused.db"), PYTHONDONTWRITEBYTECODE="1")
-    if deploy:
+    if deploy and os.name == "nt":
+        bash = windows_git_bash()
+        script = ROOT / "tools" / "deploy.sh"
+        assert b"\r" not in script.read_bytes(), f"{script} must use LF line endings"
+        shim_dir = home / "test-bin"
+        shim_dir.mkdir(exist_ok=True)
+        shim = shim_dir / "python3"
+        python = shlex.quote(Path(sys.executable).as_posix())
+        shim.write_text(f'#!/bin/bash\nexec {python} "$@"\n', encoding="utf-8", newline="\n")
+        shim.chmod(0o755)
+        env["PATH"] = os.pathsep.join((str(shim_dir), str(bash.parent), env.get("PATH", os.defpath)))
+        env.pop("BASH_ENV", None)
+        args = [str(bash), "--noprofile", "--norc", script.as_posix(), profile.name]
+    elif deploy:
         env["PATH"] = os.pathsep.join((str(Path(sys.executable).parent), env.get("PATH", os.defpath)))
         args = ["bash", str(ROOT / "tools" / "deploy.sh"), profile.name]
     else:
@@ -103,7 +131,7 @@ def test_install_refuses_configured_future_database(profile, store_mod, yaml_ava
 
 
 def test_deploy_refuses_profile_relative_token_before_replacement(profile, store_mod, yaml_available):
-    if shutil.which("bash") is None:
+    if os.name != "nt" and shutil.which("bash") is None:
         pytest.skip("deploy wrapper requires bash")
     db = profile / "data" / "art.db"
     seed(db, store_mod, version=7)

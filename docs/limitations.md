@@ -13,8 +13,9 @@ What does not work well yet, and what to keep in mind.
 - **Young and tested by one person.** The recall numbers come from one person's notes plus synthetic sets
   ([how well it recalls](how-it-works.md#how-well-does-it-recall)). The test suite is run on Linux (Python 3.10, 3.12, 3.14)
   and macOS (3.10, 3.14) on the maintainer's machines before each release; a person has used it only on Linux.
-- **Windows is not supported yet.** GitHub Actions runs the suite there (Python 3.10 and 3.14) as information only, and no
-  person has used Hermind on Windows. What the Windows run leaves out, and what it knows to be wrong:
+- **Windows is not supported yet.** GitHub Actions runs the suite there (Python 3.10 and 3.14) as information only.
+  Both runs check that the deployment refusal regression test executes and passes. No person has used Hermind on
+  Windows. What the Windows run leaves out, and what it knows to be wrong:
   - *Cannot apply there.* The owner-only modes (600 for files, 700 for folders) are Unix permission bits; Windows ignores
     them, so backups, exports and key files are as readable as the folder that holds them (see [privacy](privacy.md#encryption)).
     Semantic search is POSIX-only: `setup-vectors` refuses, the embedding worker is read with `select()` on a pipe (Windows
@@ -31,6 +32,14 @@ What does not work well yet, and what to keep in mind.
   The stdio MCP server itself uses UTF-8 explicitly. Reports from Windows users are welcome.
 
 ## Recall
+
+- Retrieval and use are different. Check a known fact with `memory_search`, then inspect the full note with
+  `memory_get`. A recalled preview can end before the answer. Even when the full fact is supplied, a model can
+  ignore it, quote the context wrapper or add an unsupported date. Ask it to use the latest recalled note and to
+  say when the note is insufficient. Do not use model output alone to diagnose a lost write.
+- Semantic search can return plausible neighbours for an unrelated question. Inspect the text, not just the rank.
+- MCP's read-only tool set is not a filesystem protection mechanism. For a cold archive, work on a verified
+  [restored copy](import-export.md#restore-a-database-backup) in a private writable directory.
 
 - Without the optional layers, recall depends on shared words; the vocabulary gap is the main failure mode. On hard English
   paraphrases, lexical search finds about half in the top 5 and semantic search about 85%. The English synonym table is

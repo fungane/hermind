@@ -8,10 +8,9 @@ description: Use when asked to install Hermind. Asks where first.
 The user said something like "install / deploy / set up / upgrade Hermind (the memory tool)". Do not install anything yet:
 Hermind can go to a Hermes profile (CLI, desktop and gateway share one install, which belongs on the machine where the agent runs), to a command-line agent or a desktop app/IDE through MCP, or several, and the right answer depends on the user.
 
-1. Find a `v1.1.2` checkout (`hermind_cli.py` next to `AGENTS.md`) or use
-   `git clone --branch v1.1.2 https://github.com/fungane/hermind.git` and `cd hermind`. The Hermes installer needs the
-   full checkout. An existing local wheel can supply the MCP server and CLI. If the needed source is missing, ask where
-   to find it.
+1. Find the local 1.1.3 checkout (`hermind_cli.py` next to `AGENTS.md`). An existing local 1.1.3 wheel can supply the
+   MCP server and CLI. The Hermes installer needs the full checkout. If the needed source is missing, ask where to
+   find it.
 2. Run `python3 hermind_cli.py questions --json` from the checkout root, or `hermind questions --json` from an installed
    wheel. It lists the questions to ask, with choices taken from this machine
    (Hermes profiles and their versions, detected agents). Skip a question whose `when` does not match earlier answers.
@@ -22,8 +21,8 @@ Hermind can go to a Hermes profile (CLI, desktop and gateway share one install, 
      The installer checks a copy of the selected database, including a custom `db_path`. An incompatible database or
      unverifiable location stops plugin replacement. Use the Hermes Python environment if PyYAML is unavailable.
    - MCP: `python3 hermind_cli.py config CLIENT --source checkout [--db-from-profile NAME] [--write] --json`. From a
-     locally installed wheel use `hermind config CLIENT --source pipx --json`. Use `--source git` for the `uvx` route
-     pinned to `v1.1.2`. Save the previous client entry. If the notes are on
+     locally installed wheel use `hermind config CLIENT --source pipx --json`. The `--source git` route requires the
+     remote `v1.1.3` tag to be available. Save the previous client entry. If the notes are on
      another machine than the agent (answer `shared-remote`): `config CLIENT --remote USER@HOST --remote-hermes-profile NAME`, after checking `ssh -o BatchMode=yes USER@HOST true`. Offer the locked key first (`authorize-key`, then `config ... --restricted`: see "Notes on another machine" in AGENTS.md); the user pastes the printed line into authorized_keys, you never edit it;
      `apply` in the output says whether to run a command, edit a file at `where`, or paste into the app's MCP screen.
 5. Ask once: apply this plan? (yes / change something / cancel). Only on yes, run the real commands.

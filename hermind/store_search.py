@@ -434,19 +434,21 @@ class SearchMixin:
                 return []
             cand = set(bm) | set(ent_score) | set(graph_score) | set(temporal)
             info = self._fetch(cand, None if _shared is None else _shared.setdefault("rows", {}))
-            # fold hidden notes into their canonical note
-            fold = float(W.get("fold", 0.9))
+            # Resolve the route before transferring any evidence from a hidden note.
+            canonical = {}
+            for i in cand:
+                row = info.get(i)
+                if row is not None and row["status"] in ("merged", "superseded"):
+                    target = self._canonical_target(row, scopes, info)
+                    canonical[i] = None if target is None else target["id"]
             if not include_history:
-                hidden = [i for i in cand if info.get(i) is not None and info[i]["status"] not in keep_status]
-                canon_ids = {info[i]["canonical_id"] for i in hidden if info[i]["canonical_id"]} - set(info)
-                info.update(self._fetch(canon_ids))
+                fold = float(W.get("fold", 0.9))
                 for sig in (bm, kws, ent_score, graph_score, temporal):
-                    for i in hidden:
-                        if i in sig:
+                    for i, target in canonical.items():
+                        if info[i]["status"] not in keep_status and i in sig:
                             v = sig.pop(i) * fold
-                            c = info[i]["canonical_id"]
-                            if c and c in info and info[c]["status"] == "active" and v > sig.get(c, 0.0):
-                                sig[c] = v
+                            if target is not None and v > sig.get(target, 0.0):
+                                sig[target] = v
                 cand = {i for i in set(bm) | set(ent_score) | set(graph_score) | set(temporal)
                         if i in info and info[i]["status"] in keep_status}
             # hard filters
@@ -468,9 +470,15 @@ class SearchMixin:
         lists = {"bm25": bm, "keywords": kws, "entity": ent_score, "graph": graph_score, "temporal": temporal,
                  "recency": recency, "prior": prior, "trust": trust, "hotness": hot}
         lists = {k: {i: v for i, v in d.items() if i in cand} for k, d in lists.items()}
+        def result_row(i):
+            note = self._row(info[i])
+            if i in canonical:
+                note["canonical_id"] = canonical[i]
+            return note
+
         if fusion == "interleave":
             fused = self._interleave([lists[a] for a in SOURCE_ARMS])
-            return [self._row(info[i]) | {"score": 0.0} for i, _ in fused[:max(1, int(limit))]]
+            return [result_row(i) | {"score": 0.0} for i, _ in fused[:max(1, int(limit))]]
         fused = self._rrf(lists, W, kconst, self.boost)
         fused, stale = self._rescore(fused, info, recency, now, W, self.project_rule(project), shared=_shared)
         ordered = self._diversify(fused, info, limit, float(W.get("diversity", 0.6)))
@@ -478,7 +486,7 @@ class SearchMixin:
         if track:
             self._note_access([nid for nid, _ in ordered[:max(1, int(limit))]], now)
         for nid, score in ordered[:max(1, int(limit))]:
-            d = self._row(info[nid])
+            d = result_row(nid)
             d["score"] = round(score, 5)
             if nid in stale:
                 d["outdated_by"] = stale[nid]

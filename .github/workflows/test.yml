@@ -48,6 +48,18 @@ jobs:
           if len(cases) != 1 or any(cases[0].find(tag) is not None for tag in ('skipped', 'failure', 'error')):
               raise SystemExit(f'{name}: missing, skipped, duplicated or failed')
           print(f'{name}: passed')
+      - name: Require Windows deployment refusal coverage
+        if: runner.os == 'Windows'
+        shell: python
+        run: |
+          import xml.etree.ElementTree as ET
+          node_id = 'tests/test_fix_configured_database.py::test_deploy_refuses_profile_relative_token_before_replacement'
+          path, name = node_id.split('::')
+          classname = path.removesuffix('.py').replace('/', '.')
+          cases = ET.parse('results.xml').findall(f".//testcase[@classname='{classname}'][@name='{name}']")
+          if len(cases) != 1 or any(cases[0].find(tag) is not None for tag in ('skipped', 'failure', 'error')):
+              raise SystemExit(f'{node_id}: missing, skipped, duplicated or failed')
+          print(f'{node_id}: passed')
   install-smoke:
     # Builds and installs the package the way a newcomer does, then walks the README's MCP-only route against the
     # installed entry points (tests/test_install_smoke.py). The `test` job above only runs unit tests against the

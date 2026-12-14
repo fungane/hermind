@@ -2,9 +2,15 @@
 
 ## Reporting a vulnerability
 
-Please do not open a public issue for a security problem. Use GitHub's **Report a vulnerability** button on the
-repository's Security tab (private advisory). Include what you did, what happened and what you expected. This is a
-one-person project: expect a first reply within about a week, and a fix or a written explanation after that.
+Private vulnerability reporting is enabled. Use **Report a vulnerability** on the repository’s Security tab.
+[GitHub private reporting form](https://github.com/fungane/hermind/security/advisories/new)
+
+If the form is unavailable, use the feature request form to ask the maintainer for a private reporting channel.
+Keep the public issue limited to that request and omit all vulnerability details and personal information.
+
+In the private report, describe what you did, what happened and what you expected. Use synthetic examples and omit
+real notes, credentials and personal information. Expect a first reply within about a week, with a fix or written
+explanation to follow.
 
 ## What counts as a vulnerability
 

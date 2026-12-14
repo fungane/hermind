@@ -221,6 +221,9 @@ class WriteMixin:
                  len(ctoks), len(ktoks), ev[0] if ev else future_date, max(1, int(proof_count)), int(bool(candidate)),
                  scope, tags, review, valid_from, valid_to, project or None))
             nid = cur.lastrowid
+            if isinstance(source_session, str) and source_session.startswith("summary:"):
+                # A caller can use the same source label as the summary builder.
+                self.conn.execute("INSERT INTO meta(key, value) VALUES (?,'')", (f"manual_summary:{nid}",))
             self._index(nid, ctoks, ktoks)
             self._link_entities(nid, content, entities, exact=exact_entities)
             return nid, True
@@ -387,7 +390,23 @@ class WriteMixin:
             if remove_co_mentions:
                 self._take_back_entity_links([entity[0] for entity in links]
                                              for links in self.note_entities(chunk).values())
-            self.conn.execute(f"DELETE FROM meta WHERE key IN ({q})", [f"supersession_end:{i}" for i in chunk])
+            else:
+                # Keep the upstream sources of summaries that outlive a replaced or expired intermediate note.
+                self.conn.execute(f"""
+                    WITH RECURSIVE removed(id) AS (SELECT id FROM notes WHERE id IN ({q})),
+                    sources(src, dst, created_at) AS (
+                        SELECT l.src, l.dst, l.created_at FROM removed r JOIN note_links l ON l.dst=r.id
+                        WHERE l.rel='summary_source' AND l.src NOT IN (SELECT id FROM removed)
+                        UNION
+                        SELECT s.src, l.dst, s.created_at FROM sources s JOIN removed r ON r.id=s.dst
+                        JOIN note_links l ON l.src=r.id WHERE l.rel='summary_source'
+                    )
+                    INSERT OR IGNORE INTO note_links(src, dst, rel, created_at)
+                    SELECT src, dst, 'summary_source', created_at FROM sources
+                    WHERE src != dst AND dst NOT IN (SELECT id FROM removed)
+                """, chunk)
+            for prefix in ("supersession_end", "manual_summary"):
+                self.conn.execute(f"DELETE FROM meta WHERE key IN ({q})", [f"{prefix}:{i}" for i in chunk])
             # one off for every deleted note that is linked to the entity: notes that share an entity lower it together
             self.conn.executemany("UPDATE entities SET df=df-? WHERE id=?", self.conn.execute(
                 f"SELECT COUNT(*), entity_id FROM note_entities WHERE note_id IN ({q}) GROUP BY entity_id", chunk).fetchall())
@@ -404,17 +423,25 @@ class WriteMixin:
 
     def _forget_family(self, note_id: int):
         # canonical_id is a flattened search pointer. Restore keeps version_of links to the owning note.
-        return {row["id"]: row for row in self.conn.execute("""
+        family = {row["id"]: row for row in self.conn.execute("""
             WITH RECURSIVE family(id) AS (
                 SELECT id FROM notes WHERE id=?
                 UNION
                 SELECT n.id FROM family f JOIN note_links l ON l.dst=f.id JOIN notes n ON n.id=l.src
                 WHERE l.rel = 'version_of' OR (l.rel = 'merged_into' AND n.status IN ('merged', 'superseded'))
             )
-            SELECT n.id, n.scope, n.content FROM family f JOIN notes n ON n.id=f.id
+            SELECT n.* FROM family f JOIN notes n ON n.id=f.id
         """, (note_id,))}
+        for member in family:
+            self._history_parent(member)
+        if note_id in family and family[note_id]["status"] in ("merged", "superseded"):
+            # A missing edge can be left by a partial import. An explicit delete still names that exact row.
+            if self._history_parent(note_id) is not None:
+                for _ in self._history_route(family[note_id], dict(family)):
+                    pass
+        return family
 
-    def _forget_survivors(self, deleted):
+    def _forget_survivors(self, deleted, scopes):
         rows = {}
         ids = list(deleted)
         for i in range(0, len(ids), 400):
@@ -432,40 +459,39 @@ class WriteMixin:
                     UNION
                     SELECT id FROM notes WHERE canonical_id IN ({q})
                 )
-                SELECT n.id, n.scope, n.status, n.canonical_id FROM affected a JOIN notes n ON n.id=a.id
+                SELECT n.* FROM affected a JOIN notes n ON n.id=a.id
             """, chunk + chunk))
+        cache = dict(rows)
         roots = {}
-        reactivated = set()
         changes = []
         for i, row in rows.items():
             if i in deleted:
                 continue
-            # Walk up actual surviving links, memoizing the new root for each branch.
-            path = set()
-            current = i
-            while current in rows and current not in roots and current not in path:
-                path.add(current)
-                member = rows[current]
-                if member["status"] == "active":
-                    roots[current] = current
+            path = []
+            route_visible = True
+            for member, edge in self._history_route(row, cache):
+                current = member["id"]
+                if current in roots:
+                    root, reactivate, route_visible = roots[current]
                     break
-                link = self.conn.execute(
-                    "SELECT l.dst, l.rel, p.canonical_id FROM note_links l JOIN notes p ON p.id=l.dst "
-                    "WHERE l.src=? AND l.rel IN ('merged_into', 'version_of', 'superseded_by') "
-                    "ORDER BY l.dst, l.rel LIMIT 1", (current,)).fetchone()
-                if not link or link["dst"] in deleted:
-                    if link and link["rel"] == "superseded_by" and member["status"] == "superseded":
-                        reactivated.add(current)
-                    roots[current] = current if current in reactivated else None
+                path.append(member)
+                if edge is None:
+                    root, reactivate = current, False
                     break
-                if link["dst"] not in rows:
-                    roots[link["dst"]] = link["canonical_id"] or link["dst"]
-                current = link["dst"]
-            root = roots.get(current)
-            roots.update(dict.fromkeys(path, root))
+                if edge["dst"] in deleted:
+                    if edge["rel"] != "superseded_by":
+                        raise RefusedWrite("cannot forget through ambiguous note history")
+                    root, reactivate = current, True
+                    break
+            for member in reversed(path):
+                route_visible = route_visible and (scopes is None or member["scope"] in scopes)
+                roots[member["id"]] = root, reactivate, route_visible
             canonical = None if root == i else root
-            if i in reactivated or canonical != row["canonical_id"]:
-                changes.append((row, "active" if i in reactivated else row["status"], canonical))
+            status = "active" if root == i and reactivate else row["status"]
+            if status != row["status"] or canonical != row["canonical_id"]:
+                if not route_visible:
+                    raise RefusedWrite("cannot forget this note within the current scope")
+                changes.append((row, status, canonical))
         return changes
 
     def forget(self, note_id: int, now: float | None = None) -> bool:
@@ -482,10 +508,18 @@ class WriteMixin:
             if not deleted:
                 return False
             self._add_dependent_summaries(deleted)
-            changes = self._forget_survivors(deleted)
-            if scopes is not None and (any(row["scope"] not in scopes for row in deleted.values()) or
-                                       any(row["scope"] not in scopes for row, _, _ in changes)):
+            if scopes is not None and any(row["scope"] not in scopes for row in deleted.values()):
                 raise RefusedWrite("cannot forget this note within the current scope")
+            changes = self._forget_survivors(deleted, scopes)
+            # A legacy edit snapshot may be the last record of a surviving summary's sources.
+            for row in deleted.values():
+                if row["kind"] == "summary" and row["source_session"].startswith("summary:"):
+                    edge = self._history_parent(row["id"])
+                    if edge is not None and edge["rel"] == "version_of" and edge["dst"] not in deleted:
+                        for owner, sources in self._legacy_summary_sources(edge["dst"]):
+                            if scopes is not None and self._fetch((owner,))[owner]["scope"] not in scopes:
+                                raise RefusedWrite("cannot forget this note within the current scope")
+                            self._record_summary_sources(owner, sources, now)
             self.conn.executemany("UPDATE notes SET status=?, canonical_id=? WHERE id=?",
                                   [(status, canonical, row["id"]) for row, status, canonical in changes])
             for row, status, _ in changes:
@@ -549,11 +583,13 @@ class WriteMixin:
             if row["status"] != "merged":
                 return None
             # canonical_id is flattened through supersession as well as merges. Follow the actual merge edge.
-            links = self.conn.execute("SELECT dst FROM note_links WHERE src=? AND rel='merged_into' LIMIT 2",
-                                      (current,)).fetchall()
-            if len(links) != 1:
+            try:
+                edge = self._history_parent(current)
+            except RefusedWrite:
                 return None
-            current = links[0][0]
+            if edge is None or edge["rel"] != "merged_into":
+                return None
+            current = edge["dst"]
         return None
 
     def _update_note(self, note_id: int, content: str, keywords: str | None, now: float | None = None, *,
@@ -634,6 +670,16 @@ class WriteMixin:
             project=old["project"])
         self.conn.execute("UPDATE postings SET note_id=? WHERE note_id=?", (hist, note_id))
         self.conn.execute("UPDATE note_entities SET note_id=? WHERE note_id=?", (hist, note_id))
+        if old["locked"] and old["source_session"].startswith("summary:"):
+            for owner, sources in self._legacy_summary_sources(note_id):
+                self._record_summary_sources(owner, sources, now)
+        self.conn.execute("""
+            INSERT INTO note_links(src, dst, rel, created_at)
+            SELECT ?, dst, rel, created_at FROM note_links WHERE src=? AND rel='summary_source'
+        """, (hist, note_id))
+        if old["source_session"].startswith("summary:"):
+            self.conn.execute("INSERT INTO meta(key, value) SELECT ?, value FROM meta WHERE key=?",
+                              (f"manual_summary:{hist}", f"manual_summary:{note_id}"))
         self.conn.execute("INSERT OR IGNORE INTO note_links(src, dst, rel, created_at) VALUES (?,?,?,?)",
                           (hist, note_id, "version_of", now))
         ctoks, ktoks = tokenize(content), tokenize(keywords)

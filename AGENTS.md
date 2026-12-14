@@ -19,22 +19,10 @@ to the user word for word; do not improvise a workaround.
 
 ## 0. Get the code
 
-Use a `v1.1.2` checkout. Run `python3 hermind_cli.py ...` from its root. The base CLI and MCP runtime works offline with
-Python 3.10 or newer and its standard library, and uses schema 6. For the MCP route, an existing local wheel supplies
-`hermind` and `hermind-mcp`. The Hermes plugin installer and the setup skill need the checkout. [Local setup commands](docs/setup.md#install)
-
-If you need a checkout, clone the tag and enter the directory.
-
-```bash
-git clone --branch v1.1.2 https://github.com/fungane/hermind.git
-cd hermind
-```
-
-To run the CLI at the same tag with [uv](https://docs.astral.sh/uv/), use this command.
-
-```bash
-uvx --from git+https://github.com/fungane/hermind@v1.1.2 hermind selftest --json
-```
+Use the local 1.1.3 checkout. Run `python3 hermind_cli.py ...` from its root. The base CLI and MCP runtime works offline
+with Python 3.10 or newer and its standard library, and uses schema 6. For the MCP route, an existing local 1.1.3 wheel
+supplies `hermind` and `hermind-mcp`. The Hermes installer and the setup skill need the checkout.
+[Local setup commands](docs/setup.md#install)
 
 ## 1. Look first
 
@@ -109,7 +97,8 @@ python3 hermind_cli.py config CLIENT --source checkout --json                # r
 ```
 
 For a local wheel, use `hermind config CLIENT --source pipx --json` with `hermind-mcp` on the client's `PATH`.
-Use `--source git` for the `uvx` route pinned to `v1.1.2`. Save the previous client entry so it can be restored if needed.
+The `--source git` route requires the remote `v1.1.3` tag to be available. Save the previous client entry so it can be
+restored if needed.
 
 - **Where to put it:** add `snippet` to the file at `where`, merging with the entries that are already there, or follow
   `apply` when it is a command or a settings screen. Then the user restarts the client.

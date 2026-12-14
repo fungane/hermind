@@ -1,5 +1,52 @@
 # Changelog
 
+## 1.1.3
+
+- Hermes and MCP add guidance to the `memory_forget` tool description. `audit-db` shows the same warning in its output
+  and help. `memory_forget` can proceed without confirmation. Forgetting even one tracked source deletes the entire
+  generated summary, including unrelated text added in a full replacement. Edits retain source links, and forgetting
+  follows them into nested summaries. To keep unrelated edits, save fresh standalone wording in a separate note and
+  verify the new ID and text before forgetting. [Before forgetting](docs/privacy.md#forgetting-a-note)
+- Follow linked history when restoring a merge branch and resolving old IDs. Older releases can interpret stale IDs
+  differently and may miss tracked derivatives that 1.1.3 removes.
+- Check the local profile database when generating client and hook settings. Select automatic rollback by backup
+  timestamp. Respect automatic recall limits, including values below three and above five. The Windows deployment
+  refusal test uses Git Bash.
+
+**Upgrade or downgrade.** Database format stays at 6. The base CLI and MCP run offline with Python 3.10+ and its standard
+library. Use the `v1.1.3` checkout for Hermes or MCP, or an existing 1.1.3 wheel for MCP. Back up the target database
+first. Preview Hermes upgrades with `install-hermes --dry-run --json`, then apply using the same profile. For MCP,
+save the client and hook entries before repointing them. Check for the warning locally with `hermind audit-db --help`
+or `python3 hermind_cli.py audit-db --help` from the checkout. After upgrading and restarting Desktop, start a
+**new conversation** before forgetting. Resumed conversations can keep old tool descriptions.
+
+To downgrade, verify the older code against a private copy of the current database. Preview the printed Hermes
+plugin rollback command with `--dry-run --json` before applying, or restore the prior MCP and hook entries and restart
+the client. Keep the live database in place. If the older code cannot use the current format or its forget behavior is
+insufficient, keep 1.1.3. Restoring an old snapshot can reintroduce forgotten text and discard later changes.
+[Commands](docs/setup.md#upgrades-and-downgrades)
+
+### 繁體中文
+
+- Hermes 和 MCP 在 `memory_forget` 的工具說明加入提示，`audit-db` 的輸出及說明亦會顯示同一提示。
+  提示供代理參考，`memory_forget` 可直接執行，毋須確認。忘記任一可追蹤來源會刪除整則產生的摘要，即使曾完整換成無關文字亦然。
+  編輯會保留來源連結，忘記亦會沿連結處理巢狀摘要。如要保留無關的編輯內容，先用全新的獨立文字另存為一則筆記，再核對新編號及內容。
+  [忘記前的步驟](docs/privacy.md#forgetting-a-note)（英文）
+- 復原合併分支及查找舊編號時會沿歷史連結處理。舊版可能以不同方式解讀舊編號，亦可能漏刪 1.1.3 能追蹤的衍生摘要。
+- 產生客戶端及掛鈎設定時會檢查本機設定檔的資料庫。自動還原按備份時間選取。自動回想會遵守上限，包括低於三或高於五的設定。
+  Windows 拒絕部署的測試使用 Git Bash。
+
+**升級或降級。** 資料庫格式維持第 6 版。CLI 和 MCP 只需 Python 3.10 或以上及其標準函式庫即可離線執行。
+Hermes 和 MCP 可用 `v1.1.3` 標籤的原始碼，MCP 亦可用現有的 1.1.3 wheel。先備份所選資料庫。
+以 `install-hermes --dry-run --json` 預覽 Hermes 升級，再對同一設定檔套用。MCP 應先儲存原有的客戶端及掛鈎設定，再改用新版。
+在本機用 `hermind audit-db --help` 核對提示，或在原始碼目錄執行 `python3 hermind_cli.py audit-db --help`。
+升級並重啟 Desktop 後，請先開啟**全新對話**再忘記筆記。繼續舊對話可能會沿用舊版工具說明。
+
+降級前先在現用資料庫的私密副本驗證舊版。Hermes 的外掛還原指令應先加 `--dry-run --json` 預覽再套用，
+MCP 則恢復舊版的客戶端及掛鈎設定後重新啟動。保留現用資料庫，切勿用舊備份覆蓋。
+若舊版不支援現用格式或未能滿足忘記需求，請繼續使用 1.1.3。還原舊快照可能帶回已忘記的文字，亦會遺失較新的變更。
+[指令](docs/setup.md#upgrades-and-downgrades)（英文）
+
 ## 1.1.2
 
 The base CLI and MCP runtime runs offline with the Python standard library. The database schema stays at 6. Use the

@@ -24,7 +24,7 @@ import re
 import sys
 from pathlib import Path
 
-__version__ = "1.1.2"
+__version__ = "1.1.3"
 SERVER_NAME = "hermind"
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")   # first = preferred / answered to unknown versions
 DEFAULT_DB = "~/.hermind/memory.db"
@@ -138,11 +138,17 @@ def _tool_defs(kinds: list[str]) -> dict[str, dict]:
              {"content": _S, "keywords": _S, "kind": {"type": "string", "enum": list(kinds) + ["auto"]},
               "pinned": _B, "entities": {"type": "array", "items": _S}, "tags": _S, "valid_from": _DAY,
               "valid_to": _DAY}, ["content"]),
-        tool("memory_update", "Replace the text of an existing note (old text is kept in its history).",
+        tool("memory_update", "Replace the text of an existing note and keep its history. A generated summary "
+             "keeps its tracked sources even after a full replacement.",
              {"id": _ID, "content": _S, "keywords": _S}, ["id", "content"]),
         tool("memory_feedback", "Rate a recalled note: helpful=false lowers its ranking.",
              {"id": _ID, "helpful": _B}, ["id", "helpful"]),
-        tool("memory_forget", "Permanently delete one note by id.", {"id": _ID}, ["id"]),
+        tool("memory_forget", "Permanently delete a note by ID, its linked edits and merged copies. Forgetting even "
+             "one tracked source can delete the entire generated summary, including unrelated text added in a full "
+             "replacement. Tell the user about this risk before calling. Offer a private backup first and explain that "
+             "it can retain forgotten data. If they want to keep an unrelated fact, first use memory_remember with new "
+             "standalone wording free of source references. Identical normalized text can reuse the old ID. Verify the "
+             "save returned created=true and a distinct new ID before proceeding.", {"id": _ID}, ["id"]),
         tool("memory_review",
              "Review queue of self-extracted notes: list, or confirm / reject / restore by id.",
              {"action": {"type": "string", "enum": ["list", "confirm", "reject", "restore"]}, "id": _ID,

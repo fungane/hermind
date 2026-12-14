@@ -1,7 +1,7 @@
 """`hermind export`: hand over everything in the database, in a format the receiving tool can read.
 
-One record per row of `notes` (every status, every column, plus the note's entities and outgoing links) is the full
-export; the other formats are views of the same records. Export only reads: the database is opened the way
+One record per row of `notes` (every status, public columns, entities and outgoing links) is the full export.
+For history with an unambiguous route to an active note, `canonical_id` follows that route. The database is opened the way
 `hermind search` opens it and nothing is written to it. Not exported: vectors, the search index, tombstones (digests
 of forgotten text) and the usage log. Copying the database file (tools/backup.py) is the way to move those too.
 
@@ -24,6 +24,8 @@ FORMATS = ("json", "jsonl", "markdown")
 FIRST_KEYS = ("id", "kind", "content", "keywords", "created_at")    # the five keys of the first export, kept first
 PRIVATE_COLUMNS = frozenset({"project"})   # columns of `notes` that stay in the database (a path of the writer's machine)
 STATUS_ORDER = ("active", "merged", "superseded", "rejected")
+HISTORY_STATUSES = ("superseded", "merged")
+_VERSION_LINKS = ("version_of", "superseded_by", "merged_into")
 
 
 class ExportError(Exception):
@@ -34,14 +36,24 @@ class ExportError(Exception):
 
 
 def collect_records(conn, *, live_only: bool = False, scope: str | None = None) -> list[dict]:
-    """The full record of every note, ordered by id: every column of `notes` under its own name except PRIVATE_COLUMNS (the five keys of the
-    old export first), then `entities` ([{"name", "aliases"}]) and `links` ([{"to", "rel"}], outgoing, from
-    note_links). *live_only* keeps notes with status 'active'; *scope* keeps one scope. Only reads."""
+    """Read the public note columns, entities and outgoing links, ordered by note ID and filtered by status or scope."""
+    if conn.in_transaction:
+        return _collect_records(conn, live_only, scope)
+    # Read notes and their links from the same snapshot if another connection folds or restores a note.
+    conn.execute("BEGIN")
+    try:
+        return _collect_records(conn, live_only, scope)
+    finally:
+        conn.execute("ROLLBACK")
+
+
+def _collect_records(conn, live_only: bool, scope: str | None) -> list[dict]:
     sql, args = "SELECT * FROM notes", []
     where = []
+    scoped = bool(scope and scope != "*")
     if live_only:
         where.append("status = 'active'")
-    if scope and scope != "*":
+    if scoped:
         where.append("scope = ?")
         args.append(scope)
     if where:
@@ -65,7 +77,38 @@ def collect_records(conn, *, live_only: bool = False, scope: str | None = None) 
     for rec in records:
         rec["entities"] = ents.get(rec["id"], [])
         rec["links"] = links.get(rec["id"], [])
+    if any(rec["status"] in HISTORY_STATUSES for rec in records):
+        # A scope filters the output rows, but their history edges can cross scopes.
+        statuses = (dict(conn.execute("SELECT id, status FROM notes")) if scoped
+                    else {rec["id"]: rec["status"] for rec in records})
+        targets = _canonical_targets(statuses, links)
+        for rec in records:
+            if rec["id"] in targets:
+                rec["canonical_id"] = targets[rec["id"]]
     return records
+
+
+def _canonical_targets(statuses: dict[int, str], links: dict[int, list]) -> dict[int, int]:
+    """Follow unambiguous history edges back from active notes, visiting each reachable note once."""
+    children: dict[int, list[int]] = {}
+    for note_id, status in statuses.items():
+        if status in HISTORY_STATUSES:
+            parents = [link for link in links.get(note_id, ()) if link["rel"] in _VERSION_LINKS]
+            if len(parents) == 1:
+                parent = parents[0]
+                # Match the store's history route, which rejects this status/link combination.
+                if status != "merged" or parent["rel"] != "superseded_by":
+                    children.setdefault(parent["to"], []).append(note_id)
+
+    # Incomplete, ambiguous and cyclic routes cannot be reached from an active note.
+    pending = [(note_id, note_id) for note_id in children if statuses.get(note_id) == "active"]
+    targets: dict[int, int] = {}
+    while pending:
+        note_id, target = pending.pop()
+        for child in children.get(note_id, ()):
+            targets[child] = target
+            pending.append((child, target))
+    return targets
 
 
 def count_by_status(records: list[dict]) -> dict[str, int]:
@@ -102,8 +145,6 @@ def write_private_file(path: str, text: str, *, force: bool = False) -> Path:
 
 
 NOTE_NAME = "hermind-note-{}"
-HISTORY_STATUSES = ("superseded", "merged")          # the older versions --include-history adds (rejected notes never go out)
-_VERSION_LINKS = ("version_of", "superseded_by", "merged_into")
 
 
 def note_name(note_id: int) -> str:
@@ -182,7 +223,8 @@ def run_export(store, *, fmt: str = "json", out: str | None = None, force: bool 
             raise ExportError(str(e)) from None
         return {"ok": True, "format": fmt, "exported": res["notes"], "folders": res["folders"], "file": res["root"],
                 "by_status": count_by_status([{"status": k} for k, n in res["by_status"].items() for _ in range(n)])}
-    records = collect_records(store.conn, live_only=live_only, scope=scope)
+    with store._lock:
+        records = collect_records(store.conn, live_only=live_only, scope=scope)
     if fmt == "jsonl":
         lines = jsonl_lines(records, include_history=include_history, now=now)
         shown = [r for r in records if r["status"] in (("active",) + (HISTORY_STATUSES if include_history else ()))]

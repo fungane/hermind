@@ -96,40 +96,77 @@ class AuxMixin:
                     if not self.conn.in_transaction:
                         self.conn.execute("BEGIN IMMEDIATE")
                     old = [r[0] for r in self.conn.execute(
-                        "SELECT id FROM notes WHERE kind='summary' AND source_session=?", (key,))]
-                    if sources.intersection(old) or sources.difference(self._fetch(sources)):
-                        raise RefusedWrite("summary source is no longer available")
+                        "SELECT id FROM notes WHERE kind='summary' AND source_session=? AND scope=? AND locked=1 "
+                        "AND NOT EXISTS (SELECT 1 FROM meta WHERE key='manual_summary:' || notes.id)",
+                        (key, self.scope))]
+                    source_rows = self._fetch(sources)
+                    scopes = self._scopes(None)
+                    if (sources.intersection(old) or sources.difference(source_rows) or
+                            any(scopes is not None and r["scope"] not in scopes for r in source_rows.values())):
+                        raise RefusedWrite("summary source is no longer available within the current scope")
+                    if old:
+                        replaced = set(old)
+                        for owner, cited in self._legacy_summary_sources():
+                            if owner in replaced or cited.intersection(replaced):
+                                self._record_summary_sources(owner, cited, now)
                     self._delete_ids(old)
                     ids = []
                     for text, srcs in items:
                         nid, created = self.add(f"{text.strip()} (綜合 {' '.join('#%d' % i for i in srcs)})",
                                                 kind="summary", entities=[entity], source_session=key,
                                                 proof_count=max(1, len(srcs)), tags="summary", created_at=now,
-                                                commit=False)
+                                                commit=False, touch_existing=False)
                         if created:
                             self.conn.execute("UPDATE notes SET locked=1, consolidated_at=? WHERE id=?", (now, nid))
+                            self.conn.execute("DELETE FROM meta WHERE key=?", (f"manual_summary:{nid}",))
+                            self._record_summary_sources(nid, srcs, now)
                             ids.append(nid)
                 return ids
             except Exception:
                 self._ent_cache = None
                 raise
 
-    def _add_dependent_summaries(self, deleted) -> None:
-        # Generated summaries in schema 6 record their provenance in the terminal citation.
-        citing = defaultdict(list)
-        for note_id, content in self.conn.execute(
-                "SELECT id, content FROM notes WHERE kind='summary' AND locked=1 AND source_session LIKE 'summary:%'"):
+    def _legacy_summary_sources(self, note_id: int | None = None):
+        # Earlier schema 6 writers only recorded citations in the original wording.
+        # An edit snapshot shares the owner's creation time and source session.
+        sql = """
+            SELECT n.id, COALESCE(first.content, n.content)
+            FROM notes n LEFT JOIN notes first ON first.id = (
+                SELECT MIN(h.id) FROM note_links l JOIN notes h ON h.id=l.src
+                WHERE l.dst=n.id AND l.rel='version_of'
+                  AND h.created_at=n.created_at AND h.source_session=n.source_session
+            )
+            WHERE COALESCE(first.kind, n.kind)='summary' AND n.locked=1
+              AND substr(n.source_session, 1, 8)='summary:'
+              AND NOT EXISTS (SELECT 1 FROM meta WHERE key='manual_summary:' || n.id)
+              AND NOT EXISTS (SELECT 1 FROM note_links WHERE src=n.id AND rel IN ('summary_source','version_of'))
+        """
+        rows = self.conn.execute(sql) if note_id is None else self.conn.execute(sql + " AND n.id=?", (note_id,))
+        for owner, content in rows.fetchall():
             match = re.search(r" \(綜合 (#[1-9][0-9]{0,18}(?: #[1-9][0-9]{0,18})*)\)\Z", content)
             if match:
-                for citation in match[1].split():
-                    citing[int(citation[1:])].append(note_id)
+                yield owner, {int(citation[1:]) for citation in match[1].split()}
+
+    def _record_summary_sources(self, owner: int, sources: Iterable[int], now: float) -> None:
+        self.conn.executemany("""
+            INSERT OR IGNORE INTO note_links(src, dst, rel, created_at)
+            SELECT ?, id, 'summary_source', ? FROM notes WHERE id=?
+        """, [(owner, now, source) for source in sources if 0 < source < 2**63 and source != owner])
+
+    def _add_dependent_summaries(self, deleted) -> None:
+        citing = defaultdict(list)
+        for note_id, sources in self._legacy_summary_sources():
+            for source in sources:
+                citing[source].append(note_id)
         pending = list(deleted)
         while pending:
-            for summary_id in citing.get(pending.pop(), ()):
-                if summary_id not in deleted:
-                    family = self._forget_family(summary_id)
-                    pending.extend(family.keys() - deleted.keys())
-                    deleted.update(family)
+            source = pending.pop()
+            tracked = {r[0] for r in self.conn.execute(
+                "SELECT src FROM note_links WHERE dst=? AND rel='summary_source'", (source,))}
+            for summary_id in tracked.union(citing.get(source, ())) - deleted.keys():
+                family = self._forget_family(summary_id)
+                pending.extend(family.keys() - deleted.keys())
+                deleted.update(family)
 
     def summary_targets(self, min_notes: int = 3, max_notes: int = 40, stale_only: bool = False) -> list[tuple[str, int]]:
         """[(entity, n_notes)] for entities with enough active, non-summary notes to be worth consolidating.
@@ -197,12 +234,12 @@ class AuxMixin:
                 valid = self._historical_ids((info[i] for i in eligible), as_end)
                 eligible = [i for i in eligible if i in valid]
             stale = self.stale_ids(eligible) if with_outdated_by else {}
-        out = []
-        for i in eligible:
-            note = self._row(info[i]) | {"score": 0.0}
-            if i in stale:
-                note["outdated_by"] = stale[i]
-            out.append(note)
+            out = []
+            for i in eligible:
+                note = self._row_with_canonical(info[i], scopes, info) | {"score": 0.0}
+                if i in stale:
+                    note["outdated_by"] = stale[i]
+                out.append(note)
         return out
 
     def close(self) -> None:
