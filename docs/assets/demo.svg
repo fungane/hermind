@@ -1,27 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" viewBox="0 0 640 320" role="img" aria-label="Top result for orders: PostgreSQL. For reports: SQLite.">
-<title>Top result for orders: PostgreSQL. For reports: SQLite.</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="608" height="320" viewBox="0 0 608 320" role="img" aria-label="A new chat: a Chinese question about orders finds note #1 (PostgreSQL); an English question about reports finds #3 (SQLite).">
+<title>A new chat: a Chinese question about orders finds note #1 (PostgreSQL); an English question about reports finds #3 (SQLite).</title>
 <style>
-svg{--paper:#f5f8fa;--ink:#172d3b;--muted:#475e70;--accent:#006d60;--tint:#d6f2e9;--line:#c4d2da;--surface:#fff;--warm:#b3531b;color-scheme:light dark}
-@media(prefers-color-scheme:dark){svg{--paper:#101a24;--ink:#edf5fa;--muted:#b4c6d3;--accent:#6fe0bd;--tint:#133d38;--line:#374a59;--surface:#1a2834;--warm:#ffaf6b}}
-text{font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,'Noto Sans TC','PingFang HK','Microsoft JhengHei',sans-serif;fill:var(--ink)}.mono{font-family:'SFMono-Regular',Consolas,'Liberation Mono',monospace}.muted{fill:var(--muted)}.accent{fill:var(--accent)}.warm{fill:var(--warm)}.paper{fill:var(--paper)}.tint{fill:var(--tint)}.surface{fill:var(--surface);stroke:var(--line)}.flow,.icon,.rule{fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.icon{stroke:var(--accent);stroke-width:3}.rule{stroke:var(--line);stroke-width:1.5}</style>
-<rect class="paper" x="0" y="0" width="640" height="320" rx="8"/>
-<path class="accent" d="M28 0h20v36l-10 -6 -10 6z"/>
-<text x="64" y="32" font-size="20" class="muted" font-weight="600" text-anchor="start">Atlas  /  Project notes</text>
-<text x="612" y="32" font-size="20" class="muted" font-weight="500" text-anchor="end">Top result per search</text>
-<g transform="translate(0 52)">
-<rect class="surface" x="20" y="0" width="600" height="116" rx="8"/>
-<g class="icon"><circle cx="52" cy="36" r="12"/><path d="M60 44l12 12"/></g>
-<text x="88" y="48" font-size="28" class="" font-weight="700" text-anchor="start">Which database stores <tspan class="accent">orders</tspan>?</text>
-<path d="M52 72v12h16m-8 -8 8 8 -8 8" class="rule"/>
-<text x="88" y="92" font-size="24" class="" font-weight="500" text-anchor="start">Atlas uses <tspan class="accent" font-weight="700">PostgreSQL</tspan> for orders</text>
-<text x="592" y="92" font-size="20" class="muted mono" font-weight="500" text-anchor="end">#1</text>
-</g>
-<g transform="translate(0 184)">
-<rect class="surface" x="20" y="0" width="600" height="116" rx="8"/>
-<g class="icon"><circle cx="52" cy="36" r="12"/><path d="M60 44l12 12"/></g>
-<text x="88" y="48" font-size="28" class="" font-weight="700" text-anchor="start">Which database stores <tspan class="accent">reports</tspan>?</text>
-<path d="M52 72v12h16m-8 -8 8 8 -8 8" class="rule"/>
-<text x="88" y="92" font-size="24" class="" font-weight="500" text-anchor="start">Atlas uses <tspan class="accent" font-weight="700">SQLite</tspan> for reports</text>
-<text x="592" y="92" font-size="20" class="muted mono" font-weight="500" text-anchor="end">#3</text>
-</g>
+svg{color-scheme:light dark;--bg:#f6f8fa;--line:#d1d9e0;--ink:#1f2328;--dim:#52606c;--key:#096858;--q:#ddf4ff;--ask:#093c68}
+@media(prefers-color-scheme:dark){svg{--bg:#151b23;--line:#323c47;--ink:#f0f6fc;--dim:#b3bdc8;--key:#77e0c1;--q:#13395c;--ask:#e3f3ff}}
+text{font: 20px -apple-system,BlinkMacSystemFont,'Segoe UI',Arial,'Noto Sans CJK TC','PingFang HK',sans-serif;fill:var(--ink)}.muted{fill:var(--dim);font-size:16px}.ask{fill:var(--ask);font-weight:500}.key{fill:var(--key);font-weight:650}
+</style>
+<rect x="1" y="1" width="606" height="318" rx="10" fill="var(--bg)" stroke="var(--line)"/>
+<g><circle cx="24" cy="24" r="5" fill="#fa7068"/><circle cx="40" cy="24" r="5" fill="#efb84a"/><circle cx="56" cy="24" r="5" fill="#45c489"/></g>
+<text class="muted" x="304" y="30" text-anchor="middle">Atlas   /   New conversation</text><path d="M1 48H607M24 184H584" stroke="var(--line)"/>
+<g transform="translate(0 0)"><rect x="368" y="64" width="216" height="40" rx="8" fill="var(--q)"/>
+<text class="ask" x="476" y="91" text-anchor="middle">訂單用哪個資料庫？</text>
+<path d="M24 120h12v16l-6-4-6 4z" fill="var(--key)"/><text class="muted" x="44" y="134">First match · #1</text>
+<text x="24" y="162">Atlas uses <tspan class="key">PostgreSQL</tspan> for orders</text></g>
+<g transform="translate(0 132)"><rect x="248" y="64" width="336" height="40" rx="8" fill="var(--q)"/>
+<text class="ask" x="416" y="91" text-anchor="middle">Which database stores reports?</text>
+<path d="M24 120h12v16l-6-4-6 4z" fill="var(--key)"/><text class="muted" x="44" y="134">First match · #3</text>
+<text x="24" y="162">Atlas uses <tspan class="key">SQLite</tspan> for reports</text></g>
 </svg>

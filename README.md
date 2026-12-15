@@ -1,36 +1,41 @@
+<div align="center">
+
 # Hermind
 
-[繁體中文](README.zh-TW.md) · [Try it](#try-it-first) · [Install](#install) · [Upgrade](docs/setup.md#upgrades-and-downgrades) · [Release notes](https://github.com/fungane/hermind/releases)
+**Long-term memory for AI agents, in one SQLite file on your machine.**
 
-**Hermind gives Hermes and MCP clients a way to find past decisions and preferences in a new conversation.** You keep the notes in a local SQLite file. Basic search works offline without an API key or a separate database server.
+Find past decisions and preferences in a new conversation, in English, Chinese or Cantonese. Hermind works with Hermes and MCP clients. Basic search runs offline without an API key or a database server.
 
-Last week your team chose two databases. You remember both names, but which one handles orders and which one stores reports?
+English · [繁體中文](README.zh-TW.md)
 
-<p align="center"><img src="docs/assets/demo.svg" alt="The top result for orders is note #1, PostgreSQL. Ask about reports and note #3, SQLite, comes first." width="640"></p>
+[![version 1.1.4](https://img.shields.io/badge/version-1.1.4-blue)](https://github.com/fungane/hermind/releases/tag/v1.1.4) [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml) [![core runtime: stdlib only](https://img.shields.io/badge/core%20runtime-stdlib%20only-green)](docs/setup.md#install) [![license MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
-[Run this example with three fictional notes](docs/setup.md#try-a-note-without-a-client). Each search shows only its first match. The numbers are note IDs, not scores. The notes include English and Chinese keywords, so you can try either language without a translation model.
+[Quick Start](#quick-start) · [Install](#install) · [Docs](#documentation) · [Releases](https://github.com/fungane/hermind/releases)
+
+</div>
+
+---
+
+## What it does
+
+Last week, your team chose two databases for Atlas. In a new conversation, you ask about orders in Chinese, then switch to English to ask about reports.
+
+<p align="center"><img src="docs/assets/demo.svg" alt="Which database stores orders? (訂單用哪個資料庫？) First match: #1, PostgreSQL. For reports: #3, SQLite." width="608"></p>
+
+The illustration shows the **first match** for each search, not a generated reply. The numbers are note IDs. The notes have keywords in both languages, so no translation model is needed. [Try the same searches](#quick-start).
 
 ## Why Hermind
 
-- **Switch languages.** Search in English, Chinese or Cantonese using words and synonyms. If your question and note share no terms, you can add [local semantic search](docs/setup.md#semantic-search) after downloading a model.
-- **Check an earlier decision.** Set `as_of` in `memory_search` to look up what was valid on a particular day.
-- **Work across projects.** In Hermes, automatic recall can rank chats and summaries from other projects lower. This changes ranking, not access. [Project ranking rules](docs/how-it-works.md#what-you-get)
+- **Keep decisions across conversations.** Hermes can recall notes automatically. Claude Code, Codex and other MCP clients can look them up on demand.
+- **Find a note in another language.** Basic search matches words, keywords and synonyms. For questions with little vocabulary in common, you can add [local semantic search](docs/setup.md#semantic-search).
+- **Ask what was true on a date.** Use `as_of` with `memory_search` to filter by validity. Ordinary searches do not enforce those dates. [See the date example](docs/assets/as-of.svg).
+- **Keep projects in context.** Hermes can rank other projects’ chats and summaries lower. This changes relevance, not access rights. [Ranking rules](docs/how-it-works.md#what-you-get).
 
-The basic CLI and MCP server use Python 3.10+ and its standard library. On Linux with 5,000 short synthetic notes, the MCP server used about 29 MB of RAM when idle after 20 searches and about 40 MB at peak. These figures exclude the host agent and launcher. The optional semantic worker uses another 180–960 MB while active. [Resource limits](docs/limitations.md#resources)
+**A good fit** if you want local notes you can inspect, edit and move. Look elsewhere if you need a hosted service, a web dashboard, per-user permissions in one database or a general document search engine.
 
-**Not a fit:** you need a hosted service, a web interface, permissions for multiple people in one database or a general document search engine. You can [import supported notes and chat exports](docs/import-export.md#import).
+## Quick Start
 
-## Install
-
-Choose the machine where your agent runs. If a desktop app connects to a remote Hermes gateway, install the plugin on the gateway machine. An agent doing this for you should follow [AGENTS.md](AGENTS.md).
-
-- [Hermes plugin](#hermes-plugin): automatic recall and capture.
-- [MCP client](#claude-code-cursor-codex-and-other-mcp-clients): search on demand in Claude Code, Codex and other clients. Read-only by default.
-- [Try it first](#try-it-first): test with a temporary database, without connecting an agent.
-
-**Missing notes from another agent?** On a fresh install, the default Hermes profile and MCP use different files. Check the active paths and scopes, especially if you set `db_path`, `$HERMIND_DB` or `--db` or kept an older database. [Default paths](docs/assets/databases.svg) · [Sharing instructions](docs/setup.md#one-memory-for-all-agents)
-
-### Try it first
+Try the example with Git and Python 3.10+. You do not need Hermes, a model or an API key.
 
 ```bash
 git clone --branch v1.1.4 --depth 1 https://github.com/fungane/hermind.git
@@ -38,56 +43,124 @@ cd hermind
 python3 hermind_cli.py selftest --json
 ```
 
-`"ok": true` means the MCP server passed its checks on a temporary database. It does not mean your agent is connected. [Try a note without an agent](docs/setup.md#try-a-note-without-a-client) or choose one route below. Run the commands from the same checkout.
+Look for `"ok": true`. This checks the MCP server on a temporary database. It does not connect your agent.
+
+**Save three notes and search twice.** Run this in the checkout only if `./example.db` does not exist. The example creates its own local file, separate from your agent’s notes.
+
+```bash
+python3 hermind_cli.py remember --db ./example.db --kind decision \
+  "Atlas uses PostgreSQL for orders" \
+  --keywords "orders database 訂單 資料庫"
+python3 hermind_cli.py remember --db ./example.db --kind tech \
+  "Atlas caches product photos in Redis" \
+  --keywords "products photos 商品 圖片"
+python3 hermind_cli.py remember --db ./example.db --kind decision \
+  "Atlas uses SQLite for reports" \
+  --keywords "reports database 報表 資料庫"
+python3 hermind_cli.py search --db ./example.db "訂單用哪個資料庫？"
+python3 hermind_cli.py search --db ./example.db "Which database stores reports?"
+```
+
+The first match for each question should be:
+
+```text
+#1 [decision] Atlas uses PostgreSQL for orders
+#3 [decision] Atlas uses SQLite for reports
+```
+
+Other matches may follow. [Try the questions in both languages](docs/setup.md#try-a-note-without-a-client).
+
+## Install
+
+Choose **one** route below. Use the checkout from [Quick Start](#quick-start) on the machine running your agent. For a remote Hermes gateway, that means the gateway host. [Already installed? Read the upgrade and rollback guide](docs/setup.md#upgrades-and-downgrades). If an agent is installing for you, give it [AGENTS.md](AGENTS.md).
 
 ### Hermes plugin
 
-Use the Hermes Python environment. A non-empty `config.yaml` requires PyYAML. For a named profile, add `--profile NAME` to both installer commands and use `hermes -p NAME config set memory.provider hermind` for first activation.
+For automatic recall and capture, use the Hermes Python environment. If `config.yaml` is non-empty, you also need PyYAML. For a named profile, add `--profile NAME` to **both** installer commands and use `hermes -p NAME config set memory.provider hermind` for activation.
 
 ```bash
 python3 hermind_cli.py install-hermes --dry-run --json
 ```
 
-**Stop if `skipped` is true, `ok` is false or the target is wrong.** Otherwise, for a first installation in the default profile:
+**Stop if `skipped` is true, `ok` is false or the target is wrong.** For a first installation in the default profile, continue with:
 
 ```bash
 python3 hermind_cli.py install-hermes --json
 ```
 
-Check that `ok` and `verify.files_identical` are true and the install was not skipped. Only then note your previous provider and run `hermes config set memory.provider hermind`. Restart the gateway and desktop app. [Upgrading an existing install?](docs/setup.md#upgrades-and-downgrades)
+Check that the installer did not skip and that `ok` and `verify.files_identical` are both true. Record the previous provider before running `hermes config set memory.provider hermind`. Restart the gateway and desktop app when it is safe to do so.
 
 ### Claude Code, Cursor, Codex and other MCP clients
+
+For on-demand search, generate a configuration for your client. Replace `claude-code` with the client name, such as `codex`.
 
 ```bash
 python3 hermind_cli.py config claude-code --source checkout --json
 ```
 
-Replace `claude-code` with your client’s name. Apply the printed settings and restart the client. Generating a configuration does not install it. Access is read-only by default; add `--write` only if you want the agent to save notes. [Client setup and testing status](docs/setup.md#mcp-clients) · [Optional Claude Code recall hook](docs/setup.md#automatic-recall-in-claude-code)
+Apply the printed settings and restart the client. **MCP is read-only by default.** Add `--write` only if you want the client to save notes. [Client setup and test status](docs/setup.md#mcp-clients) · [Optional Claude Code recall hook](docs/setup.md#automatic-recall-in-claude-code)
 
 ### Verify the connection
 
-In a new conversation, ask the agent to run `memory_search` for a known test note and then `memory_get` for its ID. If writes are enabled and you have no test note, first save a fictional decision in a separate conversation. A successful search proves access, not automatic recall. [Troubleshooting](docs/limitations.md#recall)
+Ask the agent in a new conversation to call `memory_search` for a known note in its own database, then `memory_get` for the returned ID. If writing is enabled, you can first save a fictional decision in another conversation. The Atlas notes in `example.db` will not appear by default. A successful lookup proves access, not automatic recall. [Troubleshooting](docs/limitations.md#recall)
+
+## How light is it?
+
+| Component | Basic setup |
+| --- | --- |
+| Storage | One local SQLite file per database |
+| CLI and MCP runtime | Python 3.10+ and the standard library |
+| Basic search | No model, API key or separate database server |
+| MCP server RAM | About 29 MB idle after 20 searches; about 40 MB peak |
+
+The RAM figures come from a Linux run with 5,000 short synthetic notes. They exclude the host agent and launcher. The optional semantic worker uses **another 180–960 MB** while running, depending on the model. [Compare models](docs/assets/resources.svg) · [Resource limits](docs/limitations.md#resources)
 
 ## How it works
 
-Hermes can include pinned notes and preferences at the start of a conversation, then retrieve short excerpts for individual questions. An MCP client can call the search tools directly. [See the shared-database workflow](docs/assets/how-it-works.svg) · [How retrieval is measured](docs/how-it-works.md#how-well-does-it-recall)
+Hermes can include pinned notes and preferences when a conversation starts. For each question it can then retrieve a few relevant excerpts. An MCP client can call the search tools directly.
+
+<p align="center"><img src="docs/assets/note-path.svg" width="580" alt="Save a note, rank matches, return excerpts, then read the full note. A match alone does not prove the model used it."></p>
+
+An optional review can merge near-duplicates and flag outdated notes. Feedback adjusts how much the system trusts a note.
+
+A high rank does not guarantee that a note fits the character budget. The recall log records what the plugin returned, not what the model used. [Retrieval and capture](docs/how-it-works.md#read-path) · [Shared database workflow](docs/assets/how-it-works.svg)
 
 ## Your data
 
-Local storage does not make a chat private. Your agent may send recalled text to its model provider. People sharing an operating-system account may be able to read the same files. [Privacy and encryption](docs/privacy.md)
+**Where are my notes?** A fresh default Hermes profile uses `~/.hermes/hermind.db`. Standalone MCP uses `$HERMIND_DB` or `~/.hermind/memory.db`. An existing `decision_memory.db`, a named profile or a path override can change this. To share notes, check the actual file **and** the visible scope. [Default paths](docs/assets/databases.svg) · [Sharing instructions](docs/setup.md#one-memory-for-all-agents)
 
-- **Changing a decision?** Use `memory_update` with the full replacement text. [How search works](docs/how-it-works.md#read-path)
-- **Forgetting a source?** `memory_forget` can delete entire linked summaries, even after manual edits, without asking for confirmation. After upgrading, restart Desktop and start a new conversation. Resumed conversations can keep old tool descriptions. [Save unrelated changes first](docs/privacy.md#forgetting-a-note).
-- **Moving your notes?** With the installed CLI, `hermind export --out notes.json` exports notes, not the whole database. For recovery use a [verified backup](docs/import-export.md#backup).
+- **Edit:** open the note first. Give `memory_update` the full replacement text. Earlier versions remain in the note history.
+- **Forget:** `memory_forget` can delete **entire linked summaries without confirmation**, even if you edited them. [Save and verify unrelated content separately first](docs/privacy.md#forgetting-a-note). After an upgrade, restart Desktop and open a new conversation; resumed chats may retain old tool descriptions.
+- **Move:** [import supported notes or chat exports](docs/import-export.md#import). The installed CLI’s `hermind export --out notes.json` exports notes, not the whole database. For recovery, make a [verified backup](docs/import-export.md#backup).
 
-**Illustrated guides**
+## Privacy
 
-[From a note to an answer](docs/assets/note-path.svg) · [Date filters](docs/assets/as-of.svg) · [Data flow](docs/assets/privacy.svg) · [Forgetting a source](docs/assets/forget.svg) · [Semantic search RAM](docs/assets/resources.svg)
+**Local storage does not make a chat private.** Your agent may send recalled text to its model provider. Optional Hermind model features may also send text to the endpoint you configure. People sharing an operating-system account may be able to read the same files.
+
+Search logs can include note IDs, ranks and up to 200 characters of a cleaned query. [Data flow](docs/assets/privacy.svg) · [Encryption](docs/privacy.md#encryption) · [What forgetting removes](docs/assets/forget.svg)
+
+## Documentation
+
+| Guide | What you’ll find |
+| --- | --- |
+| [Setup](docs/setup.md) | Configure a client, share a database or upgrade |
+| [How it works](docs/how-it-works.md) | Understand ranking, feedback, history and consolidation |
+| [Your privacy](docs/privacy.md) | Check what stays local and what can leave the host |
+| [Import & export](docs/import-export.md) | Move notes, back up a database or restore it |
+| [Limitations](docs/limitations.md) | Diagnose missing results and check platform support |
+| [Agent guide](AGENTS.md) | Let an AI agent install and verify Hermind |
+| [Changelog](CHANGELOG.md) | Check what changed between versions |
 
 ## Support
 
-Linux and macOS are tested. Windows is not officially supported. [Known limitations](docs/limitations.md) · [Changelog](CHANGELOG.md)
+Linux and macOS are tested. Windows is not officially supported.
 
 [Open an issue](https://github.com/fungane/hermind/issues/new/choose) with fictional examples only. [Report security concerns privately](.github/SECURITY.md). An AI assistant helps triage issues; the maintainer reviews and sends replies. [External pull requests are not accepted](.github/CONTRIBUTING.md).
 
-The maintainer designed, reviewed and tested Hermind. Claude (Anthropic) wrote most of the code through Claude Code and Hermes. This independent project is not affiliated with or endorsed by Nous Research, Anthropic or other vendors. [MIT license](LICENSE).
+## How Hermind was built
+
+The maintainer designed, reviewed and tested Hermind. Claude (Anthropic) wrote most of the code through Claude Code and Hermes Agent. This independent project is not affiliated with or endorsed by Nous Research, Anthropic or other vendors.
+
+## License
+
+Hermind is released under the [MIT License](LICENSE).
