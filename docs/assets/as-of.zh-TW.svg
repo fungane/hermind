@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 460" width="640" height="460" role="img" aria-label="按日期搜尋：9 月 14 日是杉木室，15 日是楓木室。兩則筆記在 29 日都已失效。">
+<title>按日期搜尋：9 月 14 日是杉木室，15 日是楓木室。兩則筆記在 29 日都已失效。</title>
+<style>
+svg{--paper:#f5f8fa;--ink:#172d3b;--muted:#475e70;--accent:#006d60;--tint:#d6f2e9;--line:#c4d2da;--surface:#fff;--warm:#b3531b;color-scheme:light dark}
+@media(prefers-color-scheme:dark){svg{--paper:#101a24;--ink:#edf5fa;--muted:#b4c6d3;--accent:#6fe0bd;--tint:#133d38;--line:#374a59;--surface:#1a2834;--warm:#ffaf6b}}
+text{font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,'Noto Sans TC','PingFang HK','Microsoft JhengHei',sans-serif;fill:var(--ink)}.mono{font-family:'SFMono-Regular',Consolas,'Liberation Mono',monospace}.muted{fill:var(--muted)}.accent{fill:var(--accent)}.warm{fill:var(--warm)}.paper{fill:var(--paper)}.tint{fill:var(--tint)}.surface{fill:var(--surface);stroke:var(--line)}.flow,.icon,.rule{fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.icon{stroke:var(--accent);stroke-width:3}.rule{stroke:var(--line);stroke-width:1.5}.warn{fill:var(--warm)}.dash{stroke-dasharray:6 6}.hl{stroke:var(--accent);stroke-width:2;fill:var(--tint)}.stroke{fill:none;stroke:var(--warm);stroke-width:2.4;stroke-linecap:round}.bg{fill:var(--paper)}</style>
+<rect width="640" height="460" rx="8" class="paper"/>
+<path d="M28 0H48V40L38 34 28 40Z" class="accent"/>
+<text x="68" y="40" font-size="28" class="" font-weight="700" text-anchor="start">指定日期，查找當天的會場</text>
+<text x="28" y="84" font-size="20" class="muted" font-weight="600" text-anchor="start">蘭花學會  /  2026 年 9 月</text>
+<rect x="48" y="120" width="272" height="56" rx="0" class="surface"/>
+<rect x="320" y="120" width="272" height="56" rx="0" class="tint"/>
+<text x="184" y="156" font-size="24" class="" font-weight="600" text-anchor="middle">杉木室</text>
+<text x="456" y="156" font-size="24" class="accent" font-weight="700" text-anchor="middle">楓木室</text>
+<path d="M48 196H592M48 188v16M320 188v16M592 188v16" class="flow"/>
+<circle cx="320" cy="196" r="6" class="accent"/>
+<text x="48" y="236" font-size="20" class="mono muted" font-weight="600" text-anchor="middle">09-01</text>
+<text x="320" y="236" font-size="20" class="mono muted" font-weight="600" text-anchor="middle">09-15</text>
+<text x="592" y="236" font-size="20" class="mono muted" font-weight="600" text-anchor="middle">09-29</text>
+<rect x="20" y="268" width="600" height="120" rx="8" class="surface"/>
+<text x="44" y="312" font-size="24" class="mono" font-weight="500" text-anchor="start">as_of = 2026-09-14</text>
+<text x="44" y="360" font-size="24" class="mono" font-weight="500" text-anchor="start">as_of = 2026-09-15</text>
+<text x="584" y="312" font-size="24" class="" font-weight="600" text-anchor="end">杉木室</text>
+<text x="584" y="360" font-size="24" class="accent" font-weight="700" text-anchor="end">楓木室</text>
+<text x="24" y="432" font-size="20" class="muted" font-weight="500" text-anchor="start">起日包括當天，迄日不包括當天。9 月 29 日沒有符合的筆記。</text>
+</svg>

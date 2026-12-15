@@ -2,13 +2,13 @@
 
 ## Reporting a vulnerability
 
-Private vulnerability reporting is enabled. Use **Report a vulnerability** on the repository’s Security tab.
+**Do not include vulnerability details in a public issue.** Use the private form under **Security → Report a vulnerability**.
 [GitHub private reporting form](https://github.com/fungane/hermind/security/advisories/new)
 
 If the form is unavailable, use the feature request form to ask the maintainer for a private reporting channel.
 Keep the public issue limited to that request and omit all vulnerability details and personal information.
 
-In the private report, describe what you did, what happened and what you expected. Use synthetic examples and omit
+In the private report, include the Hermind version, the affected interface, the steps you took, what happened and what you expected. Use synthetic examples and omit
 real notes, credentials and personal information. Expect a first reply within about a week, with a fix or written
 explanation to follow.
 

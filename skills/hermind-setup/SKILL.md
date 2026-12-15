@@ -1,35 +1,14 @@
 ---
 name: hermind-setup
-description: Use when asked to install Hermind. Asks where first.
+description: Use when asked to install, connect or upgrade Hermind.
 ---
 
 # Hermind setup
 
-The user said something like "install / deploy / set up / upgrade Hermind (the memory tool)". Do not install anything yet:
-Hermind can go to a Hermes profile (CLI, desktop and gateway share one install, which belongs on the machine where the agent runs), to a command-line agent or a desktop app/IDE through MCP, or several, and the right answer depends on the user.
+Use the [installation runbook](https://github.com/fungane/hermind/blob/v1.1.4/AGENTS.md) for the detailed steps. Prefer `AGENTS.md` next to `hermind_cli.py` in the matching local v1.1.4 checkout. If you cannot access the instructions needed for the chosen route, report the missing prerequisite rather than guessing.
 
-1. Find the local 1.1.3 checkout (`hermind_cli.py` next to `AGENTS.md`). An existing local 1.1.3 wheel can supply the
-   MCP server and CLI. The Hermes installer needs the full checkout. If the needed source is missing, ask where to
-   find it.
-2. Run `python3 hermind_cli.py questions --json` from the checkout root, or `hermind questions --json` from an installed
-   wheel. It lists the questions to ask, with choices taken from this machine
-   (Hermes profiles and their versions, detected agents). Skip a question whose `when` does not match earlier answers.
-3. Ask them in ONE question form (your clarify/ask tool), with the choices as options. Do not write the questions as prose.
-   A profile belongs to a person: offer only profiles that exist, preselect nothing the user did not name.
-4. Build the plan from the answers and show it without applying:
-   - Hermes: `python3 hermind_cli.py install-hermes --profile NAME --dry-run --json` (omit `--profile` for default).
-     The installer checks a copy of the selected database, including a custom `db_path`. An incompatible database or
-     unverifiable location stops plugin replacement. Use the Hermes Python environment if PyYAML is unavailable.
-   - MCP: `python3 hermind_cli.py config CLIENT --source checkout [--db-from-profile NAME] [--write] --json`. From a
-     locally installed wheel use `hermind config CLIENT --source pipx --json`. The `--source git` route requires the
-     remote `v1.1.3` tag to be available. Save the previous client entry. If the notes are on
-     another machine than the agent (answer `shared-remote`): `config CLIENT --remote USER@HOST --remote-hermes-profile NAME`, after checking `ssh -o BatchMode=yes USER@HOST true`. Offer the locked key first (`authorize-key`, then `config ... --restricted`: see "Notes on another machine" in AGENTS.md); the user pastes the printed line into authorized_keys, you never edit it;
-     `apply` in the output says whether to run a command, edit a file at `where`, or paste into the app's MCP screen.
-5. Ask once: apply this plan? (yes / change something / cancel). Only on yes, run the real commands.
-6. Run `selftest --json` and tell the user what to restart. Keep the exact printed rollback command and use the same
-   profile or `--hermes-home` for its preview and apply. Plugin rollback keeps the live database. Restore a verified
-   database backup separately if data restoration is needed. For MCP, restore or remove the client entry. Revert an
-   optional Claude Code hook separately as described in `AGENTS.md`.
-
-Never: touch a profile the user did not name, enable encryption or the LLM layers unasked, or mark an untested
-client as working.
+1. Identify the authorised host, profile or MCP client, existing database and requested access. A remote Hermes gateway needs the plugin on the agent host. The plugin requires the checkout. An existing local wheel suffices for MCP and its CLI.
+2. From the checkout run `python3 hermind_cli.py doctor --json`. Use `python3 hermind_cli.py questions --json` only for missing decisions. From a wheel use `hermind` instead. Offer only applicable choices. Do not select another person's profile.
+3. Preview Hermes with `python3 hermind_cli.py install-hermes --dry-run --json` for the default profile, or add `--profile NAME` for the named one. Stop on `skipped: true`, an error or a target mismatch. A nonblank configuration requires PyYAML. For MCP, preview `python3 hermind_cli.py config CLIENT --source checkout --json` or `hermind config CLIENT --source pipx --json`. Preserve the previous entry.
+4. Show the plan. Obtain approval before applying it. Never restart anything yourself. Do not enable writes, hooks, semantic search, model calls or encryption by default. Use the runbook for remote access or upgrades.
+5. Run `selftest --json` with the selected CLI. Its database is temporary. Report installation, activation, client access and automatic recall separately. Give the user the required restart and rollback steps. Retain the current database when rolling back the program.

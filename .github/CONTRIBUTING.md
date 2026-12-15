@@ -1,21 +1,15 @@
 # Contributing
 
-**Please open an issue, not a pull request.** Hermind reads and stores a person's notes for years, so code changes are
-written only by the maintainer (with an AI assistant) and reviewed line by line. Pull requests from other people are not accepted
-even if GitHub shows a button to open one. This policy is about
-safety, not about your idea.
+Please [open an issue](https://github.com/fungane/hermind/issues/new/choose) rather than a pull request. The maintainer handles code changes and reviews them with the privacy of long-lived notes in mind. External pull requests are not accepted.
 
-What helps most:
+| What do you want to report? | Where to send it | What helps |
+|---|---|---|
+| A bug | Bug report | A minimal fictional example, expected and actual behaviour, version and installation route. For recall issues, distinguish explicit search from automatic recall. |
+| A client that worked or failed | Client report | Client version, configuration method and what the client actually did. [Setup](../docs/setup.md#mcp-clients) |
+| A missing capability | Feature request | What you were trying to do and why the current tools did not work. |
+| A security concern | [Private report](SECURITY.md) | Keep the details out of public issues. |
 
-- **Bug reports** through the [issue form](https://github.com/fungane/hermind/issues/new/choose). Use `hermind doctor --share` for the environment, and
-  reproduce the problem with made-up notes. Never paste your notes, a database, a key file or a screenshot of recalled notes.
-- **Client reports**: an MCP client changed where it keeps its configuration, or an entry from `hermind config CLIENT`
-  ([docs/setup.md](../docs/setup.md#mcp-clients)) does not work.
-- **Ideas**, with the problem you had rather than the code you would write.
-- **Security problems**: use the private advisory described in [SECURITY.md](SECURITY.md), not a public issue.
-
-Replies can take a few days: issues are first looked at by an AI assistant that may draft a fix in a sandbox, and the
-maintainer reads and sends every reply. Linux and macOS are tested before every release; Windows is not supported yet.
+Review `hermind doctor --share` before posting. Do not share notes, database files, credentials, personal paths or screenshots of recalled text. An AI assistant may draft a fix in a sandbox. The maintainer reviews and sends replies, which can take a few days. Linux and macOS are tested before each release; Windows is not officially supported.
 
 ## Running the tests
 

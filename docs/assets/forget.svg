@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 524" width="640" height="524" role="img" aria-label="Forgetting a tracked source also removes linked edits, merged copies and dependent summaries. Check independent copies separately.">
+<title>Forgetting a tracked source also removes linked edits, merged copies and dependent summaries. Check independent copies separately.</title>
+<style>
+svg{--paper:#f5f8fa;--ink:#172d3b;--muted:#475e70;--accent:#006d60;--tint:#d6f2e9;--line:#c4d2da;--surface:#fff;--warm:#b3531b;color-scheme:light dark}
+@media(prefers-color-scheme:dark){svg{--paper:#101a24;--ink:#edf5fa;--muted:#b4c6d3;--accent:#6fe0bd;--tint:#133d38;--line:#374a59;--surface:#1a2834;--warm:#ffaf6b}}
+text{font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,'Noto Sans TC','PingFang HK','Microsoft JhengHei',sans-serif;fill:var(--ink)}.mono{font-family:'SFMono-Regular',Consolas,'Liberation Mono',monospace}.muted{fill:var(--muted)}.accent{fill:var(--accent)}.warm{fill:var(--warm)}.paper{fill:var(--paper)}.tint{fill:var(--tint)}.surface{fill:var(--surface);stroke:var(--line)}.flow,.icon,.rule{fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.icon{stroke:var(--accent);stroke-width:3}.rule{stroke:var(--line);stroke-width:1.5}.warn{fill:var(--warm)}.dash{stroke-dasharray:6 6}.hl{stroke:var(--accent);stroke-width:2;fill:var(--tint)}.stroke{fill:none;stroke:var(--warm);stroke-width:2.4;stroke-linecap:round}.bg{fill:var(--paper)}</style>
+<rect width="640" height="524" rx="8" class="paper"/>
+<path d="M28 0H48V40L38 34 28 40Z" class="accent"/>
+<text x="68" y="40" font-size="28" class="" font-weight="700" text-anchor="start">What does forgetting remove?</text>
+<rect x="20" y="64" width="600" height="288" rx="8" class="surface"/>
+<path d="M320 140V164M112 196V164H520V196M312 164V196M520 252V280" class="flow"/>
+<rect x="172" y="84" width="296" height="56" rx="8" class="tint"/>
+<text x="320" y="120" font-size="24" class="accent" font-weight="700" text-anchor="middle">Tracked source</text>
+<rect x="24" y="196" width="176" height="56" rx="8" class="paper"/>
+<text x="112" y="232" font-size="20" class="" font-weight="600" text-anchor="middle">Edit history</text>
+<rect x="224" y="196" width="176" height="56" rx="8" class="paper"/>
+<text x="312" y="232" font-size="20" class="" font-weight="600" text-anchor="middle">Merged copies</text>
+<rect x="432" y="196" width="176" height="56" rx="8" class="paper"/>
+<text x="520" y="232" font-size="20" class="" font-weight="600" text-anchor="middle">Summary</text>
+<rect x="404" y="280" width="216" height="48" rx="8" class="paper"/>
+<text x="512" y="312" font-size="20" class="" font-weight="600" text-anchor="middle">Nested summary</text>
+<text x="40" y="296" font-size="24" class="warn" font-weight="700" text-anchor="start">Deleted together</text>
+<text x="40" y="328" font-size="20" class="muted" font-weight="500" text-anchor="start">Even after a full rewrite.</text>
+<path d="M24 380H616" class="rule dash"/>
+<text x="28" y="424" font-size="24" class="accent" font-weight="700" text-anchor="start">Outside the deletion</text>
+<text x="28" y="464" font-size="20" class="muted" font-weight="500" text-anchor="start">An independent note, old exports and backups</text>
+<text x="28" y="496" font-size="20" class="muted" font-weight="500" text-anchor="start">can still exist. Check them separately.</text>
+</svg>

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" width="640" height="480" role="img" aria-label="Optional semantic worker RAM in MB: light 180, default 495, balanced 610, quality 960. This is not total agent memory.">
+<title>Optional semantic worker RAM in MB: light 180, default 495, balanced 610, quality 960. This is not total agent memory.</title>
+<style>
+svg{--paper:#f5f8fa;--ink:#172d3b;--muted:#475e70;--accent:#006d60;--tint:#d6f2e9;--line:#c4d2da;--surface:#fff;--warm:#b3531b;color-scheme:light dark}
+@media(prefers-color-scheme:dark){svg{--paper:#101a24;--ink:#edf5fa;--muted:#b4c6d3;--accent:#6fe0bd;--tint:#133d38;--line:#374a59;--surface:#1a2834;--warm:#ffaf6b}}
+text{font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,'Noto Sans TC','PingFang HK','Microsoft JhengHei',sans-serif;fill:var(--ink)}.mono{font-family:'SFMono-Regular',Consolas,'Liberation Mono',monospace}.muted{fill:var(--muted)}.accent{fill:var(--accent)}.warm{fill:var(--warm)}.paper{fill:var(--paper)}.tint{fill:var(--tint)}.surface{fill:var(--surface);stroke:var(--line)}.flow,.icon,.rule{fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.icon{stroke:var(--accent);stroke-width:3}.rule{stroke:var(--line);stroke-width:1.5}.warn{fill:var(--warm)}.dash{stroke-dasharray:6 6}.hl{stroke:var(--accent);stroke-width:2;fill:var(--tint)}.stroke{fill:none;stroke:var(--warm);stroke-width:2.4;stroke-linecap:round}.bg{fill:var(--paper)}</style>
+<rect width="640" height="480" rx="8" class="paper"/>
+<path d="M28 0H48V40L38 34 28 40Z" class="accent"/>
+<text x="68" y="40" font-size="28" class="" font-weight="700" text-anchor="start">Extra RAM for semantic search</text>
+<text x="28" y="84" font-size="20" class="muted" font-weight="500" text-anchor="start">Approximate worker RAM while active, in MB</text>
+<text x="28" y="140" font-size="20" class="mono" font-weight="600" text-anchor="start">light</text>
+<rect x="156" y="120" width="352" height="24" rx="4" class="surface"/>
+<rect x="156" y="120" width="64" height="24" rx="4" class="accent"/>
+<text x="612" y="140" font-size="24" class="mono" font-weight="600" text-anchor="end">180</text>
+<text x="28" y="204" font-size="20" class="mono" font-weight="600" text-anchor="start">default</text>
+<rect x="156" y="184" width="352" height="24" rx="4" class="surface"/>
+<rect x="156" y="184" width="180" height="24" rx="4" class="accent"/>
+<text x="612" y="204" font-size="24" class="mono" font-weight="600" text-anchor="end">495</text>
+<text x="28" y="268" font-size="20" class="mono" font-weight="600" text-anchor="start">balanced</text>
+<rect x="156" y="248" width="352" height="24" rx="4" class="surface"/>
+<rect x="156" y="248" width="224" height="24" rx="4" class="accent"/>
+<text x="612" y="268" font-size="24" class="mono" font-weight="600" text-anchor="end">610</text>
+<text x="28" y="332" font-size="20" class="mono" font-weight="600" text-anchor="start">quality</text>
+<rect x="156" y="312" width="352" height="24" rx="4" class="surface"/>
+<rect x="156" y="312" width="352" height="24" rx="4" class="accent"/>
+<text x="612" y="332" font-size="24" class="mono" font-weight="600" text-anchor="end">960</text>
+<path d="M156 368H508M156 364v8M332 364v8M508 364v8" class="rule"/>
+<text x="156" y="400" font-size="20" class="mono muted" font-weight="600" text-anchor="middle">0</text>
+<text x="332" y="400" font-size="20" class="mono muted" font-weight="600" text-anchor="middle">480</text>
+<text x="508" y="400" font-size="20" class="mono muted" font-weight="600" text-anchor="middle">960</text>
+<text x="28" y="452" font-size="20" class="muted" font-weight="600" text-anchor="start">Keyword search does not need this worker.</text>
+</svg>

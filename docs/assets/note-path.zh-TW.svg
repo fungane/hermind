@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 516" width="640" height="516" role="img" aria-label="筆記經搜尋和排序後可能只顯示節錄，代理可讀取全文再回答。">
+<title>筆記經搜尋和排序後可能只顯示節錄，代理可讀取全文再回答。</title>
+<style>
+svg{--paper:#f5f8fa;--ink:#172d3b;--muted:#475e70;--accent:#006d60;--tint:#d6f2e9;--line:#c4d2da;--surface:#fff;--warm:#b3531b;color-scheme:light dark}
+@media(prefers-color-scheme:dark){svg{--paper:#101a24;--ink:#edf5fa;--muted:#b4c6d3;--accent:#6fe0bd;--tint:#133d38;--line:#374a59;--surface:#1a2834;--warm:#ffaf6b}}
+text{font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,'Noto Sans TC','PingFang HK','Microsoft JhengHei',sans-serif;fill:var(--ink)}.mono{font-family:'SFMono-Regular',Consolas,'Liberation Mono',monospace}.muted{fill:var(--muted)}.accent{fill:var(--accent)}.warm{fill:var(--warm)}.paper{fill:var(--paper)}.tint{fill:var(--tint)}.surface{fill:var(--surface);stroke:var(--line)}.flow,.icon,.rule{fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.icon{stroke:var(--accent);stroke-width:3}.rule{stroke:var(--line);stroke-width:1.5}.warn{fill:var(--warm)}.dash{stroke-dasharray:6 6}.hl{stroke:var(--accent);stroke-width:2;fill:var(--tint)}.stroke{fill:none;stroke:var(--warm);stroke-width:2.4;stroke-linecap:round}.bg{fill:var(--paper)}</style>
+<rect width="640" height="516" rx="8" class="paper"/>
+<path d="M28 0H48V40L38 34 28 40Z" class="accent"/>
+<text x="68" y="40" font-size="28" class="" font-weight="700" text-anchor="start">從一則筆記到代理的回答</text>
+<path d="M52 100V388" class="rule"/>
+<circle cx="52" cy="96" r="20" class="tint"/>
+<text x="52" y="104" font-size="20" class="accent" font-weight="700" text-anchor="middle">1</text>
+<text x="96" y="104" font-size="24" class="" font-weight="700" text-anchor="start">記錄決定</text>
+<text x="96" y="136" font-size="20" class="muted" font-weight="500" text-anchor="start">Atlas 用 PostgreSQL 處理訂單。</text>
+<circle cx="52" cy="188" r="20" class="tint"/>
+<text x="52" y="196" font-size="20" class="accent" font-weight="700" text-anchor="middle">2</text>
+<text x="96" y="196" font-size="24" class="" font-weight="700" text-anchor="start">搜尋及排序</text>
+<text x="96" y="228" font-size="20" class="muted" font-weight="500" text-anchor="start">找到筆記後，仍要按相關程度排序。</text>
+<circle cx="52" cy="280" r="20" class="accent"/>
+<text x="52" y="288" font-size="20" class="paper" font-weight="700" text-anchor="middle">3</text>
+<text x="96" y="288" font-size="24" class="accent" font-weight="700" text-anchor="start">交出節錄</text>
+<text x="96" y="320" font-size="20" class="muted" font-weight="500" text-anchor="start">字數上限可能截去關鍵內容。</text>
+<circle cx="52" cy="372" r="20" class="tint"/>
+<text x="52" y="380" font-size="20" class="accent" font-weight="700" text-anchor="middle">4</text>
+<text x="96" y="380" font-size="24" class="" font-weight="700" text-anchor="start">核對全文</text>
+<text x="96" y="412" font-size="20" class="muted" font-weight="500" text-anchor="start">代理可用 memory_get 核對原文。</text>
+<path d="M28 448H612" class="rule"/>
+<text x="28" y="488" font-size="20" class="muted" font-weight="600" text-anchor="start">搜尋命中，不代表模型採用了這則筆記。</text>
+</svg>

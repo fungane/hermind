@@ -3,7 +3,7 @@
 What Hermind stores, how a note gets in and how a search finds it, what each optional layer adds, which module does what,
 and how well it recalls in the maintainer's own tests.
 
-- [What you get](#what-you-get)
+- [Follow one decision](#follow-one-decision) · [What you get](#what-you-get)
 - [Data model](#data-model)
 - [Write path](#write-path)
 - [Read path](#read-path)
@@ -11,6 +11,21 @@ and how well it recalls in the maintainer's own tests.
 - [Lifecycle](#lifecycle)
 - [Module map](#module-map)
 - [How well does it recall](#how-well-does-it-recall)
+
+## Follow one decision
+
+<p align="center"><img src="assets/note-path.svg" width="640" alt="A stored note may rank well yet lose a detail in the excerpt. An agent can open the original before answering."></p>
+
+[繁體中文圖解](assets/note-path.zh-TW.svg)
+
+Suppose you save “Atlas uses PostgreSQL for orders” and add the keywords `orders database 訂單 資料庫`. A later search for `訂單用哪個資料庫` can match those keywords without an embedding model.
+
+1. **Save:** the write path checks the text and stores the note and its search terms. A successful write tells you about storage, not future ranking.
+2. **Retrieve:** Hermind combines search signals and ranks candidates. The Hermes plugin can do this automatically. An MCP client normally calls a tool.
+3. **Present:** Hermes can receive a standing block of pinned notes and preferences, plus a short list for the current question. A character budget can cut the list or shorten a note. `memory_get` retrieves the full note.
+4. **Answer:** the host chooses what to send to the model. The model may ignore a correct note. The [measurements](#how-well-does-it-recall) distinguish retrieving evidence from answering correctly.
+
+The [workflow diagram](assets/how-it-works.svg) shows the case where both clients use the same file. [Check the defaults](setup.md#one-memory-for-all-agents) before trying it.
 
 ## What you get
 
@@ -26,12 +41,12 @@ and how well it recalls in the maintainer's own tests.
 | **Lifecycle** | Notes captured automatically expire when they are news (14 days) or chat (90). A note you save yourself never expires unless you choose `chat` or `news` on purpose (14 or 90 days). `hermind remember` has `--kind auto` as its default: the kind the text suggests is kept, because it still affects ranking, and the note does not expire. `memory_remember` (the Hermes tool and the MCP server) with kind `auto` does the same; with no kind it saves a `decision`, which never expires. Saving the text of an existing note again on purpose, with a kind that never expires, removes the earlier copy's expiry; an MCP server that is not run with `--trust-writes` never changes an existing note's expiry that way. Notes saved before this version keep the expiry they were given. Decisions, preferences and tech notes never expire. Idle chat, news and state notes lose rank slowly if nobody recalls them; progress snapshots ("user is working on...") fade faster |
 | **Review queue** | Notes written by LLM extraction start as `[pending]`: searchable, ranked x0.6, marked in results. `memory_review` lists, confirms, rejects and restores them |
 | **Core memory** | A deterministic block (no LLM) of pinned notes and the highest-trust preferences, capped at `core_summary_chars` (3500), added to the system prompt each session |
-| **Recall log** | Each search or automatic recall records which note ids it listed (ids and rank only), and a later `memory_get` or helpful feedback records which listing led to it. With the question text already kept in `usage_log` (200 characters, 90 days, `<private>` stripped) this is a real question-to-right-note history |
+| **Recall log** | Search events can record IDs and ranks, with up to 200 characters of the cleaned query in `usage_log`. New automatic recall events record only notes listed in the block the plugin returned after applying the character budget. A later open or feedback action skips events that omitted the note. Existing records are unchanged. This does not prove that the host sent the block to a model or that the model used it. |
 | **Project rank** | Hermes plugin only. Notes remember the working directory of the session that wrote them (`notes.project`; none for the home directory, a filesystem root or a folder above two or more projects). Automatic recall multiplies the score of a `chat` or `summary` note from another project by 0.5 (`project_penalty`, `project_penalty_kinds`), after every other factor; with semantic search on, the fused ordering applies the same factor again, so a note that both lists surface can be scaled twice (0.25 overall). It is skipped for pinned notes, notes that were opened (`opened_count`), confirmed (proof count 2 or more) or trusted above the default, and when the combined factor would fall under 0.25. Explicit searches, the MCP server and the duplicate check never use it. `hermind import-projects FILE.json` fills the project of older notes from a session-to-directory file |
 | **Open-rate prior** | Notes the agent opens after they were listed rank slightly higher, ignored ones slightly lower: smoothed rate against the corpus rate, only after 5 shows, 90-day decay, **never more than ±10 %** |
 | **Quiet recall** | One-word replies such as "OK", "可以", "做吧" do not trigger a lookup (they are still stored: they are often approvals). Filler (謝謝, 幫我, 一下 ...) is ignored and generic task words (問題, 排查 ...) count less; prompts with no topic word, image-only messages and background-process notices recall nothing. Empty results tell the model not to loop |
 | **Hygiene** | Secret screen over the whole turn, masked-credential refusal, forget tombstones, injected-memory stripping, fence-tag defanging, future source dates kept as event dates, scopes and tags. See [Privacy](privacy.md) |
-| **Import and export** | `hermind import` previews and adds notes from other tools, with one outcome per entry, a backup first and a way back; `hermind export` writes everything as JSON, entity lines or Markdown. See [Import, export and backup](import-export.md) |
+| **Import and export** | `hermind import` previews and adds notes from other tools, with one outcome per entry, a backup first and a way back; `hermind export` writes notes as JSON, JSONL or Markdown, not a full database backup. See [Import, export and backup](import-export.md) |
 | **Offline tools** | Sleep-time review, alias backfill, entity summaries, usage report, recall eval. See [Optional LLM tools](setup.md#optional-llm-tools) |
 
 ## Data model
@@ -76,6 +91,12 @@ when empty; `memory_remember` accepts both. Plain searches ignore the window; `a
 `valid_from <= day < valid_to`, keeps superseded versions that were current then, and still folds merged duplicates into
 their canonical note.
 
+For example, the Orchid Club books Cedar for `[2026-09-01, 2026-09-15)` and Maple for `[2026-09-15, 2026-09-29)`. Ask `memory_search` for the club with `as_of` set to `2026-09-14` or `2026-09-15`. The first date matches Cedar, the second matches Maple. Neither note covers September 29. This is an explicit date filter, not a prediction of which note the agent will use on its own.
+
+<p align="center"><img src="assets/as-of.svg" width="640" alt="A date-filtered search returns Cedar on September 14 and Maple on September 15. Both windows have ended by September 29."></p>
+
+[繁體中文圖解](assets/as-of.zh-TW.svg)
+
 ## Read path
 
 ```
@@ -111,7 +132,7 @@ three failures; `extra_body` carries provider switches such as DeepSeek's `think
 
 **Core memory** (`store_core.py`). No LLM. `core_summary()` collects confirmed, non-candidate, non-low-trust notes: pinned ones
 first, then preferences by trust and proof count, one line each (220 characters, fence tags defanged, secret-like lines
-dropped), within `core_summary_chars`. Pinned notes keep at most two thirds of the budget so preferences are never starved.
+dropped), within `core_summary_chars`. When preferences are available, the allocator reserves room for them. Pinned notes can use more than two thirds if the preferences need less space.
 The provider appends the block, inside the `<hermind-context>` fence, to the system prompt. The text is cached per size and
 scope and rebuilt after any write by any connection, or when the hour changes.
 

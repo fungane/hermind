@@ -1,6 +1,6 @@
 # Privacy and encryption
 
-Where your data goes, what protects it, what you control, and how to encrypt the database.
+Hermind stores notes locally. Your agent may still send recalled text to a model provider, even when Hermind’s own optional model features are off.
 
 - [Where your data goes](#where-your-data-goes)
 - [What you control](#what-you-control)
@@ -16,11 +16,18 @@ Hermind does not send your database to the maintainer. Local storage does not ma
 people with access to the same operating-system account may read the files, and the agent may send recalled
 text to its model provider. Use separate OS accounts and private directories for separate users.
 
+<p align="center"><img src="assets/privacy.svg" width="640" alt="The host agent may send excerpts to a remote provider independently of Hermind’s optional model features."></p>
+
+[繁體中文圖解](assets/privacy.zh-TW.svg)
+
+The two paths are independent. For example, disabling Hermind’s own LLM features does not control how your agent builds a prompt. Backups, file sync and model downloads are separate from these two paths.
+
 | Data | Where it lives | Leaves the machine when |
 |---|---|---|
-| Notes, entities, trust and open counts | One SQLite file (`hermind.db` or `memory.db`). The file and its WAL/SHM files are mode 600; a folder Hermind creates for it is 700 (a folder you made is left alone). Plain by default, or [encrypted](#encryption) | Never by Hermind itself. Backups and file syncs you set up copy it |
-| Search queries and results | In process memory | You connect an MCP client or Hermes: the notes it asks for go into that agent's prompt, so the agent's model provider sees them |
-| Notes sent to an LLM | Nowhere stored | Only if you turn on `llm.enabled` (default **off**): rerank sends the question and about 20 candidate notes, `capture_extract` sends the conversation turn, the nightly `hermind/tools/sleep_consolidate.py` sends recent notes, all to the endpoint **you** configured. Credential-like notes are skipped and personal data is replaced by tags first (see below) |
+| Notes, entities, trust and open counts | One SQLite file (`hermind.db` or `memory.db`). The file and its WAL/SHM files are mode 600; a folder Hermind creates for it is 700 (a folder you made is left alone). Plain by default, or [encrypted](#encryption) | Hermind does not upload the database file. Excerpts can leave via an agent or optional model calls. Backups and file sync can copy the file itself. |
+| Search results | The agent can receive excerpts or full notes. The recall log stores note IDs and ranks, not the result text. | An agent may send recalled text to its model provider. Its transcript can outlive a deletion in Hermind. |
+| Search queries | Where logging is active, `usage_log` can store up to 200 characters after private spans are stripped. The default retention threshold is 90 days; cleanup is periodic. | Hermind keeps the log locally. Optional reranking can send the query to your configured endpoint. |
+| Notes sent to an LLM | The source notes stay in the local database. Check your provider’s retention policy | Only if you turn on `llm.enabled` (default **off**): rerank sends the question and about 20 candidate notes, `capture_extract` sends the conversation turn, the nightly `hermind/tools/sleep_consolidate.py` sends recent notes, all to the endpoint **you** configured. Credential-like notes are skipped and personal data is replaced by tags first (see below) |
 | Headers of those LLM calls | Not stored | Each request names the release: `User-Agent: Hermind/<version>`. For HTTPS requests to the exact hostname `opencode.ai`, it also sends `x-opencode-session`: one random id per client, new on every start, so a relay can keep the calls of one process together. Neither header carries note text, a file path, the machine name or an account |
 | Vector index | The same database file | Never. The embedding model runs locally; `hermind setup-vectors` downloads the worker's packages from PyPI and the model you choose (52 to 568 MB, checked against a pinned checksum) from Hugging Face once, with Hugging Face's telemetry off. onnxruntime sends usage telemetry to Microsoft by default; Hermind starts the worker with `ORT_DISABLE_TELEMETRY=1`, so it sends nothing |
 | Telemetry, update checks, analytics | None | The package opens no network connection except `llm.py` when enabled and the one-time `hermind setup-vectors` download |
@@ -38,6 +45,10 @@ An export can include historical and review-held notes. Treat it as sensitive da
 Report vulnerabilities privately on GitHub. If the form is unavailable, follow the security policy.
 [Private reporting form](https://github.com/fungane/hermind/security/advisories/new) · [Security policy](../.github/SECURITY.md)
 
+### If you share a machine
+
+A Hermes profile selects a database; it is not a permission boundary between people using the same operating-system account. MCP read-only mode limits available tools. It does not prevent SQLite from creating sidecar files or upgrading an older database. To inspect an archive, use a [verified working copy](import-export.md#restore-a-database-backup).
+
 ## What you control
 
 | Control | What it does |
@@ -51,7 +62,7 @@ Report vulnerabilities privately on GitHub. If the form is unavailable, follow t
 | `hermind import-projects` | Gives older notes the project (working directory) of their session from a JSON file you make. Only notes with no project are set; a real run saves a backup copy first and `--dry-run` writes nothing. The summary prints counts, never paths |
 | Notes are data | Text returned to an agent is wrapped with a reminder that notes are not instructions, and instruction-like lines in stored text are defanged. This reduces prompt-injection risk; it cannot remove it |
 | Read-only MCP | Write tools are not advertised unless you pass `--write`, and a call to one fails as an unknown tool |
-| Recall log | `recall_shown` holds note ids and ranks only. The question text it points to is the 200-character query kept in `usage_log` for 90 days (`<private>` text stripped). Nothing leaves the machine |
+| Recall log | `recall_shown` records note IDs and ranks rather than note text. The related `usage_log` entry can contain a query excerpt. The log is local. New automatic recall entries reflect the plugin’s returned list. Older entries can include omitted candidates. Neither proves the model used the note |
 
 These controls are pattern-based, and a `<private>` tag only protects what you wrap. A memory agent that is told something
 false can write it down: the review step holds the few notes that look like an attack so that a person, not the agent,
@@ -69,6 +80,12 @@ it: back it up like a password manager, and encrypt it if the file can leave the
 proceed without confirmation. Forgetting even one tracked source deletes the entire generated summary, including
 unrelated wording from a full manual replacement. An edit keeps the summary's source links and its previous text in
 linked history. The cascade also reaches nested summaries.
+
+<p align="center"><img src="assets/forget.svg" width="640" alt="Forgetting a tracked source also removes linked edits, merged copies and dependent summaries. Check independent copies separately."></p>
+
+[繁體中文圖解](assets/forget.zh-TW.svg)
+
+This diagram shows a successful deletion in one database. An MCP request that would affect notes outside its allowed scopes is refused. A separate note is only independent if it is not linked to the deletion. Check its new ID and contents before forgetting the source.
 
 After upgrading and restarting Desktop, start a **new conversation** before forgetting. Resumed conversations can
 keep old tool descriptions. Check the local warning with `hermind audit-db --help` or, from the checkout,
@@ -141,13 +158,13 @@ python3 hermind/tools/encrypt_db.py ~/.hermes/hermind.db --replace  # swaps it i
                                                            # .plaintext-backup: delete it yourself afterwards
 ```
 
-For a local wheel, use `python3 -m pip install --no-index './hermind-1.1.3-py3-none-any.whl[encrypted]'` if the
+For a local wheel, use `python3 -m pip install --no-index './hermind-1.1.4-py3-none-any.whl[encrypted]'` if the
 SQLCipher driver is already installed, or supply the driver's local wheel with `--find-links DIR`. The conversion
-script above runs from the checkout. The Git-backed example below uses the `v1.1.3` tag and needs access to the
+script above runs from the checkout. The Git-backed example below uses the `v1.1.4` tag and needs access to the
 SQLCipher dependency.
 
 ```bash
-uvx --from "hermind[encrypted] @ git+https://github.com/fungane/hermind@v1.1.3" hermind-mcp
+uvx --from "hermind[encrypted] @ git+https://github.com/fungane/hermind@v1.1.4" hermind-mcp
 ```
 
 The copy is verified (same tables and row counts, same `user_version`, `integrity_check`) before `--replace` swaps it in.

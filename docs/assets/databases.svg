@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400" role="img" aria-label="Fresh installs default to different files. To share, select the same file and check the scope.">
+<title>Fresh installs default to different files. To share, select the same file and check the scope.</title>
+<style>
+svg{--paper:#f5f8fa;--ink:#172d3b;--muted:#475e70;--accent:#006d60;--tint:#d6f2e9;--line:#c4d2da;--surface:#fff;--warm:#b3531b;color-scheme:light dark}
+@media(prefers-color-scheme:dark){svg{--paper:#101a24;--ink:#edf5fa;--muted:#b4c6d3;--accent:#6fe0bd;--tint:#133d38;--line:#374a59;--surface:#1a2834;--warm:#ffaf6b}}
+text{font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,'Noto Sans TC','PingFang HK','Microsoft JhengHei',sans-serif;fill:var(--ink)}.mono{font-family:'SFMono-Regular',Consolas,'Liberation Mono',monospace}.muted{fill:var(--muted)}.accent{fill:var(--accent)}.warm{fill:var(--warm)}.paper{fill:var(--paper)}.tint{fill:var(--tint)}.surface{fill:var(--surface);stroke:var(--line)}.flow,.icon,.rule{fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.icon{stroke:var(--accent);stroke-width:3}.rule{stroke:var(--line);stroke-width:1.5}</style>
+<rect class="paper" x="0" y="0" width="640" height="400" rx="8"/>
+<defs><marker id="tip" viewBox="0 0 8 8" markerWidth="8" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" class="muted"/></marker></defs>
+<text x="24" y="40" font-size="28" class="" font-weight="700" text-anchor="start">Default: separate files</text>
+<path class="rule" d="M24 196H616"/>
+<text x="24" y="244" font-size="28" class="accent" font-weight="700" text-anchor="start">Shared: point both to one file</text>
+<text x="28" y="96" font-size="24" class="" font-weight="600" text-anchor="start">Hermes</text>
+<path class="flow" d="M152 88H212" marker-end="url(#tip)"/>
+<rect class="surface" x="224" y="60" width="392" height="56" rx="8"/>
+<g transform="translate(260 88)" class="flow"><ellipse cx="0" cy="-12" rx="16" ry="6"/><path d="M-16 -12v24c0 8 32 8 32 0v-24M-16 0c0 8 32 8 32 0"/></g>
+<text x="292" y="96" font-size="24" class="mono" font-weight="500" text-anchor="start">~/.hermes/hermind.db</text>
+<text x="28" y="160" font-size="24" class="" font-weight="600" text-anchor="start">MCP</text>
+<path class="flow" d="M152 152H212" marker-end="url(#tip)"/>
+<rect class="surface" x="224" y="124" width="392" height="56" rx="8"/>
+<g transform="translate(260 152)" class="flow"><ellipse cx="0" cy="-12" rx="16" ry="6"/><path d="M-16 -12v24c0 8 32 8 32 0v-24M-16 0c0 8 32 8 32 0"/></g>
+<text x="292" y="160" font-size="24" class="mono" font-weight="500" text-anchor="start">~/.hermind/memory.db</text>
+<path class="flow" d="M152 292H196Q208 292 208 304V312Q208 324 220 324H272" marker-end="url(#tip)"/>
+<path d="M152 356H196Q208 356 208 344V312" class="flow"/>
+<text x="28" y="300" font-size="24" class="" font-weight="600" text-anchor="start">Hermes</text>
+<text x="28" y="364" font-size="24" class="" font-weight="600" text-anchor="start">MCP</text>
+<rect class="tint" x="284" y="276" width="332" height="96" rx="8"/>
+<g transform="translate(328 324)" class="icon"><ellipse cx="0" cy="-12" rx="16" ry="6"/><path d="M-16 -12v24c0 8 32 8 32 0v-24M-16 0c0 8 32 8 32 0"/></g>
+<text x="364" y="316" font-size="24" class="accent" font-weight="700" text-anchor="start">One SQLite file</text>
+<text x="364" y="352" font-size="20" class="muted" font-weight="500" text-anchor="start">Check the scope</text>
+</svg>

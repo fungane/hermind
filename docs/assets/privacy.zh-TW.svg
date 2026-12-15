@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 564" width="640" height="564" role="img" aria-label="即使沒有啟用 Hermind 的選用模型功能，代理仍可把記憶節錄傳給自己的供應商。">
+<title>即使沒有啟用 Hermind 的選用模型功能，代理仍可把記憶節錄傳給自己的供應商。</title>
+<style>
+svg{--paper:#f5f8fa;--ink:#172d3b;--muted:#475e70;--accent:#006d60;--tint:#d6f2e9;--line:#c4d2da;--surface:#fff;--warm:#b3531b;color-scheme:light dark}
+@media(prefers-color-scheme:dark){svg{--paper:#101a24;--ink:#edf5fa;--muted:#b4c6d3;--accent:#6fe0bd;--tint:#133d38;--line:#374a59;--surface:#1a2834;--warm:#ffaf6b}}
+text{font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,'Noto Sans TC','PingFang HK','Microsoft JhengHei',sans-serif;fill:var(--ink)}.mono{font-family:'SFMono-Regular',Consolas,'Liberation Mono',monospace}.muted{fill:var(--muted)}.accent{fill:var(--accent)}.warm{fill:var(--warm)}.paper{fill:var(--paper)}.tint{fill:var(--tint)}.surface{fill:var(--surface);stroke:var(--line)}.flow,.icon,.rule{fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.icon{stroke:var(--accent);stroke-width:3}.rule{stroke:var(--line);stroke-width:1.5}.warn{fill:var(--warm)}.dash{stroke-dasharray:6 6}.hl{stroke:var(--accent);stroke-width:2;fill:var(--tint)}.stroke{fill:none;stroke:var(--warm);stroke-width:2.4;stroke-linecap:round}.bg{fill:var(--paper)}</style>
+<rect width="640" height="564" rx="8" class="paper"/>
+<path d="M28 0H48V40L38 34 28 40Z" class="accent"/>
+<text x="68" y="40" font-size="28" class="" font-weight="700" text-anchor="start">文字可經兩條路徑離開主機</text>
+<rect x="20" y="68" width="600" height="96" rx="8" class="tint"/>
+<path d="M48 100c0 -12 40 -12 40 0s-40 12 -40 0v32c0 12 40 12 40 0v-32M48 116c0 12 40 12 40 0" class="icon"/>
+<text x="112" y="108" font-size="24" class="accent" font-weight="700" text-anchor="start">主機上的 SQLite 資料庫</text>
+<text x="112" y="140" font-size="20" class="muted" font-weight="500" text-anchor="start">基本搜尋在這部主機上執行。</text>
+<path d="M164 164V200m-8 -8 8 8 8 -8" class="flow"/>
+<path d="M476 164V200m-8 -8 8 8 8 -8" class="flow dash"/>
+<rect x="20" y="208" width="288" height="128" rx="8" class="surface"/>
+<text x="164" y="248" font-size="24" class="" font-weight="700" text-anchor="middle">代理本身</text>
+<text x="164" y="284" font-size="20" class="muted" font-weight="500" text-anchor="middle">可把記憶節錄</text>
+<text x="164" y="316" font-size="20" class="muted" font-weight="500" text-anchor="middle">放進模型請求</text>
+<path d="M164 336v84m-8 -8 8 8 8 -8" class="flow dash"/>
+<rect x="332" y="208" width="288" height="128" rx="8" class="surface"/>
+<text x="476" y="248" font-size="24" class="" font-weight="700" text-anchor="middle">Hermind 模型功能</text>
+<text x="476" y="284" font-size="20" class="muted" font-weight="500" text-anchor="middle">選用處理功能</text>
+<text x="476" y="316" font-size="20" class="muted" font-weight="500" text-anchor="middle">預設關閉</text>
+<path d="M476 336v84m-8 -8 8 8 8 -8" class="flow dash"/>
+<path d="M20 376H620" class="rule dash"/>
+<rect x="184" y="352" width="272" height="48" rx="8" class="paper"/>
+<text x="320" y="384" font-size="20" class="warn" font-weight="600" text-anchor="middle">若使用遠端服務</text>
+<rect x="20" y="428" width="288" height="64" rx="8" class="surface"/>
+<text x="164" y="468" font-size="20" class="" font-weight="600" text-anchor="middle">代理的模型供應商</text>
+<rect x="332" y="428" width="288" height="64" rx="8" class="surface"/>
+<text x="476" y="468" font-size="20" class="" font-weight="600" text-anchor="middle">你指定的模型端點</text>
+<text x="24" y="536" font-size="20" class="muted" font-weight="600" text-anchor="start">關閉右邊的功能，不會阻止左邊的傳送。</text>
+</svg>

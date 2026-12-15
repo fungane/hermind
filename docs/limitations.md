@@ -1,18 +1,29 @@
 # Limitations
 
-What does not work well yet, and what to keep in mind.
+Start with the symptom you can observe. A missing answer does not by itself mean the note was lost.
 
-- [Status](#status)
-- [Recall](#recall)
+- [Quick checks](#quick-checks) · [Recall limits](#recall)
+- [Platform status](#status)
 - [Privacy and security](#privacy-and-security)
 - [Resources](#resources)
 - [Behaviour to know](#behaviour-to-know)
 
+## Quick checks
+
+| What you see | Check this first |
+|---|---|
+| `selftest` passes but the agent has no memory tools | The test uses a disposable server. Apply the client entry or activate the plugin, restart the right process and open a new conversation. [Verify the connection](setup.md#verify-the-connection). |
+| `ok: true` and `skipped: true` | The installer skipped the operation. Check where Hermes actually runs. Do not switch providers. |
+| A note appears in Hermes but not in another client | Compare the database and scope. [Hermes and MCP use separate defaults](setup.md#one-memory-for-all-agents). |
+| Search finds a note but the answer is missing | Open the full note with `memory_get`. Its preview may end before the answer. |
+| An old and a future decision both appear | Ask for a specific date with `as_of`. Default search does not apply a manually supplied validity window as a hard filter. |
+| A log lists more notes than a prompt shows | Check when the event was recorded. Older automatic recall logs can include candidates cut by the character budget. The fix only changes new events. Compare the plugin output with what the host actually sent. |
+| Search works but no note appears automatically | MCP tools run on demand. Check whether your host has a recall hook. The Hermes plugin also skips some short acknowledgements. |
+
 ## Status
 
 - **Young and tested by one person.** The recall numbers come from one person's notes plus synthetic sets
-  ([how well it recalls](how-it-works.md#how-well-does-it-recall)). The test suite is run on Linux (Python 3.10, 3.12, 3.14)
-  and macOS (3.10, 3.14) on the maintainer's machines before each release; a person has used it only on Linux.
+  ([how well it recalls](how-it-works.md#how-well-does-it-recall)). GitHub Actions runs the suite on Linux (Python 3.10–3.14) and macOS (3.10, 3.12 and 3.14), plus a separate installation test on both platforms. Automated coverage is not the same as everyday use.
 - **Windows is not supported yet.** GitHub Actions runs the suite there (Python 3.10 and 3.14) as information only.
   Both runs check that the deployment refusal regression test executes and passes. No person has used Hermind on
   Windows. What the Windows run leaves out, and what it knows to be wrong:
@@ -63,8 +74,13 @@ What does not work well yet, and what to keep in mind.
 
 ## Resources
 
-- Vector search needs about 180 to 960 MB of memory while the worker is awake (depends on the profile) and a 52 to 568 MB model
-  download.
+Keyword search does not need a vector worker. The chart compares the **additional** memory of one active worker for each optional profile, not total agent memory or download size. See [model downloads and configuration](setup.md#semantic-search).
+
+<p align="center"><img src="assets/resources.svg" width="640" alt="Optional semantic worker RAM in MB: light 180, default 495, balanced 610, quality 960. This is not total agent memory."></p>
+
+[繁體中文圖解](assets/resources.zh-TW.svg)
+
+- The model download ranges from 52 to 568 MB. The `default` label identifies a vector profile, not a feature enabled on a fresh installation.
 - **Large databases.** Measured on synthetic notes (random vocabulary, about 5 % near-duplicates) on one machine:
   consolidating 50,000 new notes took about 66 s and 100,000 about 170 s (peak memory about 250 MB, database about 123 MB,
   `integrity_check` ok). Cost grows faster than the note count (8,000 notes: about 3 s), so nightly runs on an already

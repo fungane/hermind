@@ -1,5 +1,21 @@
 # Changelog
 
+For a short summary of each release in English and Traditional Chinese, see [GitHub Releases](https://github.com/fungane/hermind/releases). Before changing versions, read [Upgrades and downgrades](docs/setup.md#upgrades-and-downgrades). Historical entries describe their own versions.
+
+## 1.1.4
+
+- Hermes now logs only the notes included in each automatic recall block. For example, if a search finds four notes but only two fit, the event records two. Opening a note or giving feedback no longer links it to an event that omitted it. An earlier matching event in the same conversation can still be used.
+- Concurrent automatic recall and note reads or feedback now use the same lock when accessing the recent listing history.
+- The two READMEs now link to a reproducible bilingual search example and illustrated guides. The installer guide separates a passed self-test from a connected agent and explains when to stop after a skipped installation.
+- The fix applies to new events only. It does not change search order, the text returned, character limits or database format 6. A log entry does not prove the model saw or used a note. If you only use MCP, you can skip this patch for the logging change. [Upgrade and rollback](docs/setup.md#upgrades-and-downgrades).
+
+### 繁體中文
+
+- Hermes 現在只記錄自動回想實際交出的筆記。例如搜尋找到四則，但只有兩則放得下，這次便只記兩則。其後讀取筆記或提供回饋時，不會再連到沒有列出該筆記的事件；同一段對話中較早曾列出它的事件仍可作為依據。
+- 自動回想和筆記讀取或回饋同時進行時，會協調對近期紀錄的存取，避免讀取途中紀錄被更改。
+- 中英文首頁新增可重做的雙語搜尋例子和圖解。安裝指南分開說明自我測試和實際連接，亦指出安裝被跳過時應在哪一步停下。
+- 修正只適用於新紀錄，不改變排序、回傳文字、字數上限或資料庫格式 6。紀錄不能證明模型看過或採用了筆記。只用 MCP 的用戶毋須為這項修正升級。[升級及回退指引](docs/setup.md#upgrades-and-downgrades)。
+
 ## 1.1.3
 
 - Hermes and MCP add guidance to the `memory_forget` tool description. `audit-db` shows the same warning in its output

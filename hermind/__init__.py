@@ -732,7 +732,6 @@ class HermindProvider(MemoryProvider):
                                       timeout=float(self._config.get("prefetch_vector_timeout", 3.0) or 3.0),
                                       project=self._project, combined=shared.get("project_mult"))
         notes = notes[:limit]
-        self._log_listing("search", [n["id"] for n in notes], source="auto", query=query, n_results=len(notes))
         budget = int(self._config.get("prefetch_chars", 1200) or 1200)
         lines, used = [], 0
         width = max(40, min(400, int(self._config.get("prefetch_line_chars", L0_CHARS) or L0_CHARS)))
@@ -742,10 +741,12 @@ class HermindProvider(MemoryProvider):
                 break
             lines.append(line)
             used += len(line) + 1
-        if not lines:
-            return ""
+        shown = [n["id"] for n in notes[:len(lines)]]
         with self._lock:
-            self._track_shown([n["id"] for n in notes[:len(lines)]])
+            self._log_listing("search", shown, source="auto", query=query, n_results=len(shown))
+            if not lines:
+                return ""
+            self._track_shown(shown)
         self._last_count = len(lines)
         return (f"{self._CONTEXT_OPEN}\nRelated past notes (hermind; memory_get(id) for full text):\n"
                 + "\n".join(lines) + f"\n{self._CONTEXT_CLOSE}")

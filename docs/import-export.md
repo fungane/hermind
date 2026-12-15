@@ -1,7 +1,6 @@
 # Import, export, backup and uninstall
 
-How to bring notes into Hermind (`hermind import`), take them out (`hermind export`), copy the database safely
-(`hermind/tools/backup.py`) and remove everything.
+Export notes to read them elsewhere. Back up the database if you need to restore Hermind later.
 
 - [Import](#import)
 - [Export](#export)
@@ -9,6 +8,17 @@ How to bring notes into Hermind (`hermind import`), take them out (`hermind expo
 - [Backup](#backup)
 - [Restore a database backup](#restore-a-database-backup)
 - [Uninstall](#uninstall)
+
+## Choose the right operation
+
+| Goal | Use | What to check |
+|---|---|---|
+| Read notes in another app | [Export](#export) | JSON may include rejected notes and history. Markdown and JSONL differ. Check [what each format carries](#what-each-format-carries). |
+| Move the whole database or prepare for recovery | [Backup](#backup) | Exports omit forgotten-text digests, project paths and usage logs. Verify a backup privately before relying on it. |
+| Add notes from another tool | [Import](#import) | Preview first. Check the destination and the entries that will be skipped. |
+| Undo one import | [Revert a batch](#backups-batches-and-reverting) | Preview the named batch before applying. This does not roll back the whole database. |
+| Switch back to an earlier plugin | [Plugin rollback](setup.md#hermes-plugin) | Keep the current notes. Do not restore an older database merely to undo a software update. |
+| Recover data from a backup | [Restore](#restore-a-database-backup) | An old snapshot can omit newer changes and bring back forgotten text. |
 
 ## Import
 
@@ -345,7 +355,7 @@ unless `--apply`; text changes go through versioned updates, notes without an id
 | Notes waiting for review | yes (`review: pending`) | yes, marked `(waiting for review)` | yes (`status: pending`) |
 | Older versions (merged, superseded) | always | only with `--include-history`, marked in the text | only with `--include-history`, `status:` in the front matter |
 | Rejected notes | yes (`status: rejected`) | no | no |
-| Every field of a note | yes | in `hermind` | no: kind, status, tags, trust, dates, pinned, scope, keywords |
+| Exportable note fields (excluding the local project path) | yes | in `hermind` | subset: kind, status, tags, trust, dates, pinned, scope, keywords |
 | Entities and aliases | yes | in `hermind` | no |
 | Links between notes | yes | as relation lines | partly: `supersedes` and `outdated_by` |
 | Counters of use (`access_count`, `shown_count`, ...) | yes | in `hermind` | no |
